@@ -17,3 +17,4 @@ __pycache__/
 /assets/third-party/
 # The Wavedash build (tools/wavedash.sh)
 /_wavedash/
+!crates/opencity-core/tests/fixtures/*.ocsave.json

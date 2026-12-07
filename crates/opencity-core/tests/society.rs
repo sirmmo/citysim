@@ -122,7 +122,7 @@ fn mechanics_off_run_exactly_as_before() {
 
 #[test]
 fn old_saves_load_with_the_mechanics_off() {
-    let path = format!("{}/../../demo65.ocsave.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/tests/fixtures/pre-0290.ocsave.json", env!("CARGO_MANIFEST_DIR"));
     let mut c = opencity_core::save::load(std::fs::File::open(path).unwrap(), Footprints::builtin()).unwrap();
     c.use_rules(Arc::new(rules_named("glassbox")));
     let gb = c.glassbox.as_ref().unwrap();
