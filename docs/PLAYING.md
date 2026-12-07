@@ -401,8 +401,10 @@ before version 0.2.90 open with them off and play as they always did.
 
 ## Kinds of business, deals, rewards and upkeep
 
-Seven more mechanics (0.2.91), on in a new city and switched in **⚙
-Mechanics** like the others. Cities saved before 0.2.91 open with them off.
+Seven more mechanics (0.2.91), switched in **⚙ Mechanics** like the
+others. A new city plays with all of them but **ageing utilities**, which
+is off until you tick it (it asks for upkeep that a new player may not
+want). Cities saved before 0.2.91 open with them all off.
 See [RULES.md](RULES.md#business-deals-rewards-and-upkeep).
 
 ![Kinds of industry and business: farms, dirty industry, manufacturing and high-tech; shops and offices](business-kinds.png)
@@ -450,9 +452,14 @@ See [RULES.md](RULES.md#business-deals-rewards-and-upkeep).
 - **Fire risk.** Old, big and dirty buildings burn more easily, and fires
   break out where the risk is. View > Data layer > *Fire risk*; fire
   stations cut it.
-- **Ageing utilities.** Power plants, pumps and works wear and make less.
-  Their inspector shows the condition and **Refurbish**es them for a price;
-  worn water mains leak, and the City panel renews them.
+- **Ageing utilities** (off in a new city: tick it in ⚙ Mechanics).
+  Power plants, pumps and works wear and make less. The news warns when one
+  is worn to 75% (and again at 50% and 25%), the **News and advice** window
+  lists the worn ones with a **Refurbish** button each, and the City panel
+  (*Jails, fire and wear*) lists every worn utility with its condition,
+  what it still makes, **Show** and **Refurbish**. Their inspector does the
+  same; worn water mains leak, and the advice and the City panel renew
+  them. View > Data layer > *Wear of utilities* shows them on the map.
 - **Historic preservation.** **Mark historic** in a home's, shop's or
   works' inspector: it keeps its look and its class for good (it no longer
   grows) and the land around it is worth more.

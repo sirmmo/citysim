@@ -1297,10 +1297,11 @@ fn balance_report_0291() {
     // "all" is what a new city plays with (all but ageing); "city-ageing"
     // adds ageing utilities.
     let all = Mechanics::NEW_CITY;
-    let runs: [(&str, Mechanics, &str); 13] = [
+    let runs: [(&str, Mechanics, &str); 14] = [
         ("off", NONE, "small"),
         ("society", SOCIETY, "small"),
         ("all", all, "small"),
+        ("ageing", Mechanics::ALL, "small"),
         ("big-society", SOCIETY, "strip"),
         ("big-all", all, "strip"),
         ("city-off", NONE, "city"),

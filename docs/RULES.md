@@ -1091,7 +1091,7 @@ name = "Parks and recreation"
 zones = ["residential"]
 classes = []                  # the classes it caps (empty: the whole zone)
 counts = "residents"          # what it measures (default: residents for homes, jobs for the rest)
-base = 1500                   # what the zone may hold with nothing that lifts it
+base = 2000                   # what the zone may hold with nothing that lifts it
 lifts = { park = 300, stadium = 3000 }   # per working building, times its satisfaction
 connections = 0               # per road or railway leaving the map
 advice = "Residents want somewhere to go: build parks, a stadium or an amusement park."
@@ -1149,6 +1149,8 @@ life = [62, 86]            # life expectancy at health 0 and 100
 births = 0.025             # children a year per adult
 turnover = 0.06            # share of the people moving house a year
 newcomers = 30             # their schooling (0..100)
+follow = 0.6               # how far they bring the city's own schooling, when higher
+study = 0.4                # share of the gap to what colleges teach that adults close a year
 schooling = "education"    # the coverage layer of schools
 care = "health"            # the coverage layer of care
 air = { pollution = 20, "AirQuality.pm10" = 15 }   # health lost where a layer is at its max
@@ -1172,8 +1174,10 @@ heals = 1500                   # people it can care for
 - **Schooling** (0 to 100): children learn up to the school coverage where
   they live times the share of places (`teaches` of the working schools,
   half of the `all` places of museums) to go round; grown-up children bring
-  it into the adults; adults learn at colleges (`adults` places); people
-  moving in and out bring `newcomers`' schooling.
+  it into the adults; adults learn at colleges (`adults` places: high
+  schools and the university), closing `study` of the gap a year; people
+  moving in and out bring `newcomers`' schooling, or more in a schooled
+  city: `newcomers` plus `follow` of the way up to the city's own.
 - **Health** (0 to 100): `base_health`, up to 100 with care coverage times
   the share of hospital places, less `air` where the air is dirty. It sets
   life expectancy.
@@ -1215,10 +1219,11 @@ switched on or off per city, like those of [Society](#society):
 | Ageing utilities | `ageing` | `[ageing]` | plants, pumps and the mains wear; refurbish or replace |
 | Historic preservation | `preservation` | `[preservation]` | a building marked historic is never redeveloped |
 
-- **On or off:** a new city plays with every mechanic its rules describe;
-  ⚙ Mechanics, the New City dialog, `--mechanics` (ids above, `all`,
-  `none`) and MCP `mechanics` switch them. Scenarios and packs play with
-  them off.
+- **On or off:** a new city plays with every mechanic its rules describe
+  but **ageing utilities**, which is off until switched on (`default`);
+  ⚙ Mechanics, the New City dialog, `--mechanics` (ids above, `default`,
+  `all`, `none`) and MCP `mechanics` switch them. Scenarios and packs play
+  with them off.
 - **Old saves:** cities saved before 0.2.91 load with these seven off and
   play exactly as they did (a 0.2.90 save keeps its four society
   mechanics). The switches are written to a save only when on, and the
@@ -1241,11 +1246,11 @@ every = 25         # ticks between checks
 id = "hightech"
 name = "High-tech"
 zone = "industrial"
-share = 0.1                                   # its part of the zone's demand
+share = 0.2                                   # its part of the zone's demand
 units = [["software_studio"], ["software_studio", "electronics_plant"], ["electronics_plant", "research_park"]]
 demand = [{ resource = "workers", from = "undelivered", class = "high", weight = 0.4 }]
-desirability = { base = 0.15, "people.schooling" = 0.6, pollution = -0.7, land_value = 0.25, workforce = 0.3 }
-requires = { "people.schooling" = { min = 30 }, pollution = { max = 18 } }
+desirability = { base = 0.3, "people.schooling" = 0.8, pollution = -0.6, land_value = 0.2, workforce = 0.25 }
+requires = { "people.schooling" = { min = 35 }, pollution = { max = 18 } }
 classes = ["middle", "high"]                  # who works there (with wealth classes)
 replaces = ["heavy", "manufacturing"]         # kinds it takes over from
 fire_risk = 0.8
@@ -1273,8 +1278,10 @@ fire_risk = 0.8
   rises and the air clears. A historic building never turns over.
 - **Caps:** a `[[cap]]` with `branches = [...]` holds those kinds alone,
   all of them together (freight holds farms, dirty industry and
-  manufacturing; business links the offices). Without the mechanic it
-  holds its zones as a whole, as before.
+  manufacturing; business links the offices), from `branches_base` when
+  it gives one (business links: 300 jobs of offices, against 1000 of all
+  commerce). Without the mechanic it holds its zones as a whole, from
+  `base`, as before.
 - **Shown:** demand bars per kind in the City panel, View > Data layer >
   *Kinds of industry and business* (each building in its kind's colour)
   and *Desirability: <kind>*, the inspector, the graphs (*Demand by kind*,
@@ -1407,6 +1414,7 @@ mains = 0.04               # the water mains' wear a year
 mains_resource = "water"
 leaks = 0.4                # what worn-out mains lose
 renew = 3                  # per tile of pipe
+warn = 0.75                # the news and the advice warn here (and at 2/3 and 1/3 of it)
 
 [preservation]
 cost = 40                  # per tile
@@ -1423,6 +1431,9 @@ emits = { land_value = { amount = 1.5, radius = 4 } }
   bakery 1.5 before 1800). It decides where a fire breaks out (by risk),
   how readily it passes next door, and, as the city's mean, how often
   fires come. View > Data layer > *Fire risk*.
+- **Off in a new city:** ageing is the one mechanic a new city starts
+  without (it asks for upkeep); ⚙ Mechanics, `--mechanics default,ageing`
+  or `all` switch it on. `default` is what a new city plays with.
 - **Ageing:** a unit's `condition` (1 new) falls by its `wear` a year; it
   makes `1 - loss × (1 - condition)` of what it would (a well or a tower,
   which makes nothing, covers that much less). The inspector shows the
@@ -1430,10 +1441,56 @@ emits = { land_value = { amount = 1.5, radius = 4 } }
   the wear); pulling it down and building anew does the same. The mains
   leak `leaks × (1 - condition)` of the water made; the City panel renews
   them. View > Data layer > *Wear of utilities*. Roads do not wear yet.
+- **Warnings:** when a utility (or the mains) wears past `warn` (75%),
+  then two thirds and one third of it, the news says so with what it
+  makes and what refurbishing costs. From `warn` down, the News and advice
+  window lists the worn ones (worst first) with a **Refurbish** or
+  **Renew** button, and the City panel lists every utility under 95% with
+  **Show** and **Refurbish**. MCP's `city` advice carries the same action.
 - **Preservation:** the inspector marks a home, shop or works historic
   (`cost` a tile): it never levels up or down, changes class or kind, or
   turns over, and emits `emits` around it as a landmark. View > Data
   layer > *Historic buildings*.
+
+### Tuning (0.2.91)
+
+The numbers of the shipped modern rules were set by the balance runs of
+`crates/opencity-core/tests/mechanics.rs` (`balance_report_0291`, ignored:
+`BALANCE_YEARS=12 cargo test --release -p opencity-core --test mechanics
+balance_report_0291 -- --ignored --nocapture`); the tables are in
+[BALANCE.md](BALANCE.md).
+
+- **A big city is a layout question first.** The earlier report's big
+  town (four times the homes on the small town's one strip of works and
+  one coal plant) collapsed because it had a quarter of the power, the
+  jobs and the services it needed. A city laid out for its size (power
+  for all, works within a commute of the homes, a police and a fire
+  station within a truck's drive of every street) keeps 78-89% approval
+  at 5,500-6,000 people with the mechanics on, through twelve years.
+- **Schooling:** adults close `study` (0.4, was a fixed 0.25) of the gap
+  to what the colleges teach each year, and newcomers bring `follow` (0.6)
+  of the city's schooling when it is higher than `newcomers`. With a
+  university, grown-ups reach 50-60 within a few years; without one they
+  stay in the 30s.
+- **High-tech** needs schooling 35 (the units 35, 40 and 45) and clean air,
+  and scores schooling more (`base` 0.3, `people.schooling` 0.8). Dirty
+  industry no longer settles where schooling is over 50 (labourers are
+  short) and likes schooled places less (-0.4); manufacturing too
+  (-0.2). High-tech takes a fifth of the industrial demand. On clean land
+  (a tech park among the homes) it takes a share of the works long before
+  it could take over the dirty districts, where the smoke keeps it out.
+- **Caps** bite at sizes a player meets: parks and recreation at 2,000
+  residents (+300 a park), the neighbours at 2,000 + 1,500 a road off the
+  map, freight at 1,000 jobs of farms and dirty and manufacturing works
+  (+600 a station), business links at 300 office jobs with kinds of
+  business (`branches_base`; 1,000 jobs of all commerce without them).
+- **Middle-class works** score a place a little higher (`base` 0.35, and
+  schooling), so that high-tech, which hires the middle class and the
+  well-off, finds staff.
+- **Ageing utilities** are off in a new city; on, the news warns at 75%.
+- **The university charter** comes at 4,000 people (was 5,000).
+- **Before 1800** the cohorts follow the same pattern (`follow` 0.5,
+  `study` 0.35); the other numbers are as they were.
 
 ## Playing
 
@@ -1577,9 +1634,9 @@ policy_set = "my_policies"         # policies/my_policies.toml (optional)
   [[policy.stance]]                # id, name, description, requires, bonus, needs, demand, kinds, traffic, satisfaction, cost
 [classes]                          # matched, overqualified, underqualified, zones, scale, settle, margin, patience, every
 [[class]]                          # id, name, description, colour, share, produce, needs, requires, desirability, tax_sensitivity
-[[cap]]                            # id, name, zones, classes, counts, base, lifts, connections, advice
+[[cap]]                            # id, name, zones, classes, counts, base, lifts, connections, advice, branches, branches_base
 [commute]                          # resource, minutes, max, walk, park
-[cohorts]                          # year, every, start, childhood, working, life, births, turnover, newcomers, schooling, care, air, base_health, workers, elderly_work
+[cohorts]                          # year, every, start, childhood, working, life, births, turnover, newcomers, follow, study, schooling, care, air, base_health, workers, elderly_work
 ```
 
 Units can also have `teaches` (school places by age group) and `heals`
