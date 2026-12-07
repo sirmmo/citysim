@@ -822,6 +822,9 @@ fn balance_report_0291() {
     // The planned town off, with the mechanics of 0.2.90, and with all;
     // and a town four times as big, for the caps.
     let runs = [("off", NONE, 2), ("society", SOCIETY, 2), ("all", Mechanics::ALL, 2), ("big-society", SOCIETY, 8), ("big-all", Mechanics::ALL, 8)];
+    // `BALANCE_RUNS=all,big-all` runs only those.
+    let only = std::env::var("BALANCE_RUNS").ok();
+    let runs: Vec<_> = runs.iter().filter(|r| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == r.0))).collect();
     let reports: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
         let handles: Vec<_> = runs.iter().map(|(name, m, rows)| s.spawn(move || (name.to_string(), play(planned_town(*m, *rows), years, name)))).collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()

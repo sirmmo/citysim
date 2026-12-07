@@ -1962,7 +1962,7 @@ share = 0.45
 units = [["workshop_1"], ["factory_1", "factory_3"], ["plant_1", "plant_2"]]
 demand = [{ resource = "workers", from = "undelivered", class = "low", weight = 0.3 }, { resource = "goods", from = "unmet", weight = 0.2 }]
 desirability = { base = 0.55, workforce = 0.3, land_value = -0.3, "people.schooling" = -0.25 }
-classes = ["low"]
+classes = ["low", "middle"]
 fire_risk = 1.8
 
 [[branch]]
