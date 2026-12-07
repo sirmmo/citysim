@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub use catalog::{Catalog, ModelEntry};
 pub use settings::Settings;
-pub use skin::{Look, Skin};
+pub use skin::{Look, RoadLook, Sidewalk, Skin, Surface};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {

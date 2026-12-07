@@ -52,6 +52,10 @@ pub struct Look {
     pub skybox: Option<String>,
     /// Smoke rising from power plants, incinerators and industry.
     pub smoke: bool,
+    /// How streets are paved and dressed: the skin's `[roads]` table, or
+    /// the defaults of its era (see [`RoadLook::for_era`]).
+    #[serde(skip)]
+    pub roads: RoadLook,
 }
 
 impl Default for Look {
@@ -67,7 +71,178 @@ impl Default for Look {
             bridge_pier: None,
             skybox: None,
             smoke: false,
+            roads: RoadLook::default(),
         }
+    }
+}
+
+/// What the carriageway of a road is paved with.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    /// Modern asphalt, with lane markings where the skin paints them.
+    Asphalt,
+    /// Roman *basolato*: polygonal slabs of dark basalt.
+    Basalt,
+    /// Rounded cobbles (river stones) laid in sand.
+    Cobbles,
+    /// Squared granite setts in rows (early modern and industrial towns).
+    Setts,
+    /// Packed earth with wheel ruts.
+    Earth,
+}
+
+/// What lines a street on either side, between the carriageway and the plots.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Sidewalk {
+    /// Concrete slabs behind a granite kerb.
+    Concrete,
+    /// Big stone flags behind a stone kerb.
+    Flagstones,
+    /// Roman *crepidines*: raised footways of limestone blocks.
+    Crepido,
+    /// None: the paving runs from house to house.
+    None,
+}
+
+/// The road style of a skin (`[roads]` in `skin.toml`): surfaces, footways,
+/// paint and street furniture. Every field is optional; missing ones take
+/// the era's defaults ([`RoadLook::for_era`]).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoadLook {
+    /// Streets (the `road` tool) and tram streets.
+    pub street: Surface,
+    /// Paved streets (the `paved_street` tool).
+    pub paved_street: Surface,
+    /// Dirt roads (the `dirt_road` tool).
+    pub dirt_road: Surface,
+    /// Footways of streets, tram streets and paved streets.
+    pub sidewalk: Sidewalk,
+    /// Lane lines, stop lines and zebra crossings on asphalt.
+    pub markings: bool,
+    /// Stepping stones across the carriageway (Roman streets).
+    pub stepping_stones: bool,
+    /// A gutter down the middle of the street (medieval *kennel*).
+    pub gutter: bool,
+    /// Street lamp, an `.obj` under `models/` without the extension
+    /// (`kenney/city-roads/light-curved`); none: no lamps.
+    pub lamp: Option<String>,
+    /// Traffic light at busy junctions, an `.obj` under `models/`.
+    pub traffic_light: Option<String>,
+    /// Tree planted along tram streets, an `.obj` under `models/`.
+    pub street_tree: Option<String>,
+}
+
+impl Default for RoadLook {
+    fn default() -> Self {
+        Self::modern()
+    }
+}
+
+impl RoadLook {
+    /// Asphalt with markings, concrete footways, lamps, traffic lights and trees.
+    pub fn modern() -> Self {
+        Self {
+            street: Surface::Asphalt,
+            paved_street: Surface::Setts,
+            dirt_road: Surface::Earth,
+            sidewalk: Sidewalk::Concrete,
+            markings: true,
+            stepping_stones: false,
+            gutter: false,
+            lamp: Some("kenney/city-roads/light-curved".into()),
+            traffic_light: Some("kenney/city-roads/traffic-light".into()),
+            street_tree: Some("kenney/nature/tree_default".into()),
+        }
+    }
+
+    /// The road style of an era, by its name in `skin.toml` (`era`):
+    /// Roman basalt and raised footways in antiquity, cobbles and a
+    /// gutter in the Middle Ages (and fantasy worlds), cobbles and flags
+    /// in the Renaissance, granite setts and gas lamps in the industrial
+    /// age, asphalt otherwise.
+    pub fn for_era(era: &str) -> Self {
+        let era = era.to_lowercase();
+        let has = |w: &str| era.contains(w);
+        let past = |street, paved, sidewalk| Self {
+            street,
+            paved_street: paved,
+            sidewalk,
+            markings: false,
+            lamp: None,
+            traffic_light: None,
+            street_tree: None,
+            ..Self::modern()
+        };
+        if has("antiq") || has("roman") || has("classic") {
+            Self { stepping_stones: true, ..past(Surface::Basalt, Surface::Basalt, Sidewalk::Crepido) }
+        } else if has("fantasy") {
+            Self { gutter: true, lamp: Some("kenney/fantasy-town/lantern".into()), ..past(Surface::Cobbles, Surface::Cobbles, Sidewalk::None) }
+        } else if has("middle") || has("mediev") {
+            Self { gutter: true, ..past(Surface::Cobbles, Surface::Cobbles, Sidewalk::None) }
+        } else if has("renaiss") || has("early modern") {
+            past(Surface::Setts, Surface::Cobbles, Sidewalk::Flagstones)
+        } else if has("industr") {
+            Self {
+                lamp: Some("kenney/fantasy-town/lantern".into()),
+                street_tree: Some("kenney/nature/tree_default".into()),
+                ..past(Surface::Setts, Surface::Setts, Sidewalk::Flagstones)
+            }
+        } else {
+            Self::modern()
+        }
+    }
+
+    /// The surface a kind of road is paved with, by its id
+    /// (`street`, `tram`, `paved_street`, `dirt_road`; highways are
+    /// always asphalt and railways ballast).
+    pub fn surface(&self, road_id: &str) -> Surface {
+        match road_id {
+            "street" | "tram" => self.street,
+            "paved_street" => self.paved_street,
+            "dirt_road" => self.dirt_road,
+            _ => Surface::Asphalt,
+        }
+    }
+}
+
+/// `[roads]` as written in `skin.toml`: only the keys given, over the era's.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+struct RawRoads {
+    street: Option<Surface>,
+    paved_street: Option<Surface>,
+    dirt_road: Option<Surface>,
+    sidewalk: Option<Sidewalk>,
+    markings: Option<bool>,
+    stepping_stones: Option<bool>,
+    gutter: Option<bool>,
+    /// `""` turns the era's lamp off.
+    lamp: Option<String>,
+    traffic_light: Option<String>,
+    street_tree: Option<String>,
+}
+
+impl RawRoads {
+    fn over(self, mut base: RoadLook) -> RoadLook {
+        let model = |v: Option<String>, base: Option<String>| match v {
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s),
+            None => base,
+        };
+        base.street = self.street.unwrap_or(base.street);
+        base.paved_street = self.paved_street.unwrap_or(base.paved_street);
+        base.dirt_road = self.dirt_road.unwrap_or(base.dirt_road);
+        base.sidewalk = self.sidewalk.unwrap_or(base.sidewalk);
+        base.markings = self.markings.unwrap_or(base.markings);
+        base.stepping_stones = self.stepping_stones.unwrap_or(base.stepping_stones);
+        base.gutter = self.gutter.unwrap_or(base.gutter);
+        base.lamp = model(self.lamp, base.lamp);
+        base.traffic_light = model(self.traffic_light, base.traffic_light);
+        base.street_tree = model(self.street_tree, base.street_tree);
+        base
     }
 }
 
@@ -94,6 +269,9 @@ struct RawSkin {
     applies: Applies,
     #[serde(default)]
     look: Look,
+    /// Road style over the era's defaults.
+    #[serde(default)]
+    roads: Option<RawRoads>,
     /// Tool id -> display name.
     #[serde(default)]
     labels: BTreeMap<String, String>,
@@ -172,14 +350,17 @@ impl Skin {
             let code = code.parse::<u16>().map_err(|_| AssetError::Parse { path: path.clone(), line: 0, message: format!("bad graphic code {code:?}") })?;
             models.insert(code, model_path(data_dir, &dir, &file));
         }
+        let era = raw.era.unwrap_or_else(|| raw.name.clone());
+        let mut look = raw.look;
+        look.roads = raw.roads.unwrap_or_default().over(RoadLook::for_era(&era));
         Ok(Self {
             id: id.to_string(),
-            era: raw.era.unwrap_or_else(|| raw.name.clone()),
+            era,
             culture: raw.culture,
             name: raw.name,
             description: raw.description,
             applies: raw.applies,
-            look: raw.look,
+            look,
             labels: raw.labels,
             disabled_tools: raw.disabled_tools,
             models,
@@ -329,6 +510,40 @@ mod tests {
             assert!(!s.allows("rail") && !s.allows("highway"), "{} offers rail or highways", s.id);
             assert!(s.models.values().all(|p| p.is_file()), "{} has missing models", s.id);
         }
+    }
+
+    #[test]
+    fn road_styles_follow_the_era() {
+        let skins = Skin::load_all(&data_dir());
+        let roads = |id: &str| skins.iter().find(|s| s.id == id).map(|s| s.look.roads.clone()).unwrap();
+        assert_eq!(roads("modern").street, Surface::Asphalt);
+        assert!(roads("modern").markings && roads("modern").lamp.is_some() && roads("modern").traffic_light.is_some());
+        let rome = roads("antiquity");
+        assert_eq!((rome.street, rome.paved_street, rome.sidewalk), (Surface::Basalt, Surface::Basalt, Sidewalk::Crepido));
+        assert!(rome.stepping_stones && !rome.markings && rome.lamp.is_none());
+        assert_eq!(roads("medieval").paved_street, Surface::Cobbles);
+        assert!(roads("medieval").gutter);
+        assert_eq!(roads("renaissance").sidewalk, Sidewalk::Flagstones);
+        assert_eq!(roads("industrial").street, Surface::Setts);
+        // Every furniture model a shipped skin names is there.
+        for s in &skins {
+            let r = &s.look.roads;
+            for m in [&r.lamp, &r.traffic_light, &r.street_tree].into_iter().flatten() {
+                assert!(data_dir().join(format!("models/{m}.obj")).is_file(), "{}: missing {m}", s.id);
+            }
+        }
+    }
+
+    #[test]
+    fn road_table_overrides_the_era() {
+        let raw: RawSkin =
+            toml::from_str("name = \"X\"\nera = \"Antiquity\"\n[roads]\nstreet = \"cobbles\"\nlamp = \"kenney/fantasy-town/lantern\"\n").unwrap();
+        let r = raw.roads.unwrap().over(RoadLook::for_era("Antiquity"));
+        assert_eq!((r.street, r.sidewalk), (Surface::Cobbles, Sidewalk::Crepido));
+        assert_eq!(r.lamp.as_deref(), Some("kenney/fantasy-town/lantern"));
+        let off: RawRoads = toml::from_str("lamp = \"\"").unwrap();
+        assert!(off.over(RoadLook::modern()).lamp.is_none());
+        assert_eq!(RoadLook::modern().surface("dirt_road"), Surface::Earth);
     }
 
     #[test]
