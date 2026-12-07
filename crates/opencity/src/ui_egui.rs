@@ -449,7 +449,7 @@ impl EguiUi {
             new_skin: None,
             new_rules: Some("glassbox".into()),
             new_builder: false,
-            new_mechanics: opencity_core::society::Mechanics::ALL,
+            new_mechanics: opencity_core::society::Mechanics::NEW_CITY,
             show_mechanics: false,
             show_rewards: false,
             show_deals: false,

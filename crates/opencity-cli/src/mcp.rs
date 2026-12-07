@@ -126,9 +126,10 @@ impl Server {
                     new_city_from(&params, false, fp)?
                 };
                 attach_rules(&mut city, rules, self.data_dir.as_deref())?;
-                // A new city plays with every mechanic its rules describe, unless told otherwise.
+                // A new city plays with the mechanics its rules describe but
+                // ageing, unless told otherwise.
                 let mechanics =
-                    opencity_core::society::Mechanics::parse(a.get("mechanics").and_then(Value::as_str).unwrap_or("all")).map_err(|e| anyhow!(e))?;
+                    opencity_core::society::Mechanics::parse(a.get("mechanics").and_then(Value::as_str).unwrap_or("default")).map_err(|e| anyhow!(e))?;
                 if let Some(gb) = city.glassbox.as_mut() {
                     gb.set_mechanics(mechanics);
                 }
@@ -477,7 +478,14 @@ impl Server {
             "news" => {
                 let city = self.city()?;
                 Ok(json!({
-                    "advice": city.advice().into_iter().map(|a| json!({ "text": a.text, "at": a.at })).collect::<Vec<_>>(),
+                    "advice": city.advice().into_iter().map(|a| {
+                        let action = match a.action {
+                            Some(opencity_core::mayor::AdviceAction::Refurbish { at, cost }) => json!({ "refurbish": [at.0, at.1], "cost": cost }),
+                            Some(opencity_core::mayor::AdviceAction::RenewMains { cost }) => json!({ "renew_mains": true, "cost": cost }),
+                            None => Value::Null,
+                        };
+                        json!({ "text": a.text, "at": a.at, "action": action })
+                    }).collect::<Vec<_>>(),
                     "complaints": city.complaints().into_iter().map(|c| json!({ "name": c.name, "share_of_residents": c.share, "points": c.points, "worst_at": c.at })).collect::<Vec<_>>(),
                     "news": city.news.iter().map(|n| json!({ "date": n.date.to_string(), "text": n.text })).collect::<Vec<_>>(),
                 }))
@@ -745,7 +753,7 @@ fn tools() -> Value {
             "rules": { "type": "string", "description": "GlassBox rules id: \"glassbox\" (modern) or \"pre-industrial\"; omit for classic OpenCity rules" },
             "flat": { "type": "boolean", "description": "A flat, empty map with no water or trees (relief, water, shape and trees are ignored)" },
             "demo": { "type": "boolean", "description": "Lay out the demo town (roads, zones, power, services)" },
-            "mechanics": { "type": "string", "default": "all", "description": "GlassBox mechanics to play with: all, none, or a list of classes, caps, commute, cohorts, branches, deals, rewards, jails, fire, ageing, preservation" },
+            "mechanics": { "type": "string", "default": "default", "description": "GlassBox mechanics to play with: default (all but ageing), all, none, or a list of classes, caps, commute, cohorts, branches, deals, rewards, jails, fire, ageing, preservation" },
             "scenario": { "type": "string", "description": "Start a scenario instead (first-town, rail-baron, bologna-1600…): its map, rules and goals" }
         }), &[]),
         tool("load_city", "Open a saved city (.ocsave.json).", json!({ "path": path }), &["path"]),
@@ -790,7 +798,7 @@ fn tools() -> Value {
             "trigger": { "type": "string", "description": "Id of the event to make happen now" },
             "on": { "type": "boolean", "description": "Whether events come up by themselves" },
         }), &[]),
-        tool("mechanics", "The mechanics the city plays with (GlassBox): wealth classes, demand caps, commutes, the people's age, schooling and health, kinds of industry and business, deals with the neighbours, rewards and business deals, jails, fire risk, ageing utilities, historic preservation. Each can be on or off; `set` (all, none, or a list of ids) switches them.", json!({
+        tool("mechanics", "The mechanics the city plays with (GlassBox): wealth classes, demand caps, commutes, the people's age, schooling and health, kinds of industry and business, deals with the neighbours, rewards and business deals, jails, fire risk, ageing utilities, historic preservation. Each can be on or off; `set` (all, default: all but ageing, none, or a list of ids) switches them.", json!({
             "set": { "type": "string" }
         }), &[]),
         tool("rewards", "Rewards and business deals (GlassBox, mechanic `rewards`): reward buildings the city earns by how it does (people, approval, years, funds, schooling, buildings standing), with how far it is towards each, and the business deals it signed through events (money a month for a building nobody wants next door). `build` (a reward or deal id) with `at` ([w, l]) places the building of an earned reward or a signed deal; `end_deal` (a deal id) ends a deal early, paying its penalty and pulling its building down. Deals are offered by events: see `events`.", json!({

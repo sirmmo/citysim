@@ -163,9 +163,10 @@ struct Args {
     /// Follow a resident of the home at this tile, "x,y" (screenshots, docs).
     #[arg(long, hide = true)]
     follow: Option<String>,
-    /// Mechanics to play with: all (a new city's default), none, or a list
-    /// of classes, caps, commute, cohorts. A loaded city keeps its own
-    /// unless this is given.
+    /// Mechanics to play with: default (a new city's: all but ageing), all,
+    /// none, or a list of classes, caps, commute, cohorts, branches, deals,
+    /// rewards, jails, fire, ageing, preservation. A loaded city keeps its
+    /// own unless this is given.
     #[arg(long, value_parser = opencity_core::society::Mechanics::parse)]
     mechanics: Option<opencity_core::society::Mechanics>,
     /// Open the routes window on the first route (screenshots, docs).
@@ -726,7 +727,7 @@ impl Game {
         if let Some(r) = self.rulesets.iter().find(|r| r.id == rules) {
             city.use_rules(r.clone());
             if let Some(g) = city.glassbox.as_mut() {
-                g.set_mechanics(opencity_core::society::Mechanics::ALL);
+                g.set_mechanics(opencity_core::society::Mechanics::NEW_CITY);
             }
         }
         city.meta.name = Some(link.name.clone());
@@ -906,7 +907,7 @@ impl Game {
                 if let Some(rules) = r.region.rules.as_ref().and_then(|id| self.rulesets.iter().find(|x| &x.id == id).cloned()) {
                     c.use_rules(rules);
                     if let Some(g) = c.glassbox.as_mut() {
-                        g.set_mechanics(opencity_core::society::Mechanics::ALL);
+                        g.set_mechanics(opencity_core::society::Mechanics::NEW_CITY);
                     }
                 }
                 c.meta.name = Some(r.town_name(slot));
@@ -2126,9 +2127,10 @@ async fn main() -> Result<()> {
         if let Some(g) = city.glassbox.as_mut().filter(|_| s.args.builder) {
             g.builder = true;
         }
-        // A new city plays with every mechanic the rules describe.
+        // A new city plays with every mechanic the rules describe but
+        // ageing utilities (switched on from ⚙ Mechanics).
         if let Some(g) = city.glassbox.as_mut().filter(|_| s.args.load.is_none()) {
-            g.set_mechanics(opencity_core::society::Mechanics::ALL);
+            g.set_mechanics(opencity_core::society::Mechanics::NEW_CITY);
         }
     }
     attach_saved_rules(&mut city, &rulesets);

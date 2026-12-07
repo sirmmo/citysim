@@ -35,11 +35,11 @@ enum Command {
         /// GlassBox game rules (e.g. "glassbox"); default: classic OpenCity rules.
         #[arg(long)]
         game_rules: Option<String>,
-        /// Mechanics to play with (GlassBox rules): `all` (the default for
-        /// a new city), `none`, or a list of classes, caps, commute,
-        /// cohorts, branches, deals, rewards, jails, fire, ageing,
-        /// preservation.
-        #[arg(long, value_parser = parse_mechanics, default_value = "all")]
+        /// Mechanics to play with (GlassBox rules): `default` (a new
+        /// city's: all but ageing), `all`, `none`, or a list of classes,
+        /// caps, commute, cohorts, branches, deals, rewards, jails, fire,
+        /// ageing, preservation (`default,ageing` adds to the default).
+        #[arg(long, value_parser = parse_mechanics, default_value = "default")]
         mechanics: Mechanics,
         #[arg(short, long)]
         out: PathBuf,
@@ -84,10 +84,11 @@ enum Command {
         /// Make an event happen before the run, by its id (repeatable).
         #[arg(long = "event", value_name = "ID")]
         trigger: Vec<String>,
-        /// Mechanics to play with (GlassBox rules): `all`, `none`, or a list
-        /// of classes, caps, commute, cohorts, branches, deals, rewards,
-        /// jails, fire, ageing, preservation. Default: all for a new city,
-        /// as saved for a loaded one.
+        /// Mechanics to play with (GlassBox rules): `default` (all but
+        /// ageing), `all`, `none`, or a list of classes, caps, commute,
+        /// cohorts, branches, deals, rewards, jails, fire, ageing,
+        /// preservation. Default: `default` for a new city, as saved for a
+        /// loaded one.
         #[arg(long, value_parser = parse_mechanics)]
         mechanics: Option<Mechanics>,
         /// Build with a tool before the run: `TOOL@W,L` or `TOOL@W,L,W2,L2`
@@ -484,11 +485,12 @@ fn main() -> Result<()> {
             if *demo && load.is_none() {
                 scenario::demo_town(&mut city);
             }
-            // A new city plays with every mechanic; a loaded one as saved.
+            // A new city plays with the default mechanics (all but ageing);
+            // a loaded one as saved.
             if let Some(gb) = city.glassbox.as_mut() {
                 match mechanics {
                     Some(m) => gb.set_mechanics(*m),
-                    None if load.is_none() => gb.set_mechanics(Mechanics::ALL),
+                    None if load.is_none() => gb.set_mechanics(Mechanics::NEW_CITY),
                     None => {}
                 }
             }
