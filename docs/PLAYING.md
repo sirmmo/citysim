@@ -665,6 +665,7 @@ The **📜 Policies** window sets:
 - **📈 Graphs (G):** every series the engine samples (demand, flows, satisfaction, layers, metrics, funds, growth). Zoom, smooth, normalise, compare and export CSV.
 - **Vehicles:** cars, taxis and trucks in modern towns (Kenney car kit); people, handcarts and horse carts before 1800. What travels where follows the rules: no cars in the Middle Ages, no carts on the highway.
 - **View > Skin:** re-dresses the city for an era or a world (see [SKINS.md](SKINS.md)).
+- **View > Streets:** how much detail the streets are drawn with. *Detailed* has kerbs, footways, road markings, zebra crossings, traffic lights at busy junctions, street lamps (lit at night) and trees along tram streets; *Simple* leaves out the lamps, lights and trees and uses smaller textures, for slow computers and phones; *Classic* brings back OpenCity's own road pieces. The choice is remembered. Streets follow the skin's era: Roman basalt, medieval cobbles, Renaissance and industrial setts, modern asphalt (see [SKINS.md](SKINS.md#streets)).
 
 ## Day and night, seasons and weather
 

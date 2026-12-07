@@ -31,6 +31,7 @@ keys group it in the new-city dialog.
 | `look.bridge_pier` | An `.obj` under `models/` (no extension) stood under bridges, two per tile over water, stretched from the bed to the deck; without it bridges rest on plain columns |
 | `look.skybox` | An equirectangular sky image (path under the data directory) drawn behind the scene and lit by the hour and the weather; none keeps the plain `sky` colour. |
 | `look.smoke` | `true` draws smoke over coal plants, incinerators and industry. |
+| `[roads]` | How streets are paved and dressed: surfaces, footways, markings and street furniture (below). Missing keys take the era's defaults |
 | `[labels]` | Tool names, by tool id (`coal_plant = "Watermill"`) |
 | `disabled_tools` | Tools that do not exist in that era or world |
 | `[models]` | Graphic code to replacement model: `.ac` (AC3D), `.obj` (Wavefront, e.g. Kenney kits) or `.compose` (a model composed from parts, below). A path starting with `models/` is shared art under the data folder; any other path is relative to the skin folder |
@@ -50,6 +51,77 @@ Replacement models keep the footprint of the model they replace, because the
 simulation uses the base catalog's sizes. `.obj` models are scaled evenly to
 fit that footprint, centred on it, and textured with the `colormap.png` next
 to them.
+
+## Streets
+
+Streets are drawn from textures citysim paints itself when a city is
+shown (`crates/opencity/src/roadart.rs`): no image files, nothing taken
+from other games. A street is a **ribbon** along each stretch between
+junctions and a **junction cell** on every tile where it meets others,
+ends, or stands alone:
+
+* **Stretches** carry the street's cross-section: footways, kerbs and the
+  carriageway, with lane markings at a real scale (a tile is about 10 m:
+  a street is a 6.5 m carriageway between 1.7 m footways). The texture
+  repeats every four tiles, so manholes, drains, patches, cracks and
+  stepping stones do not line up tile after tile. Diagonal and curved
+  streets bend the ribbon; where a stretch meets a junction it runs square
+  into it.
+* **Junctions** have rounded kerbs at the corners and no lane lines.
+  A quiet T gives way on its stem (a dashed line and a zebra crossing);
+  a crossroads has stop lines and zebras on every arm; a **busy** junction
+  (much traffic, or a tram street or a highway meeting it) gets traffic
+  lights too, and keeps them. **Dead ends** open into a turning head.
+* **Bridges** have a deck edge and railings (stone parapets before
+  asphalt); **highways** have guard rails and a barrier down the middle.
+* **Bus stops** get a yellow box marked BUS on the lane beside them.
+* **Street furniture** (full detail only): lamps along streets, tram
+  streets and highways, lit at night; traffic lights at busy junctions;
+  trees along tram streets. They are CC0 Kenney models (City Kit Roads,
+  Nature Kit, Fantasy Town Kit).
+
+A skin's `[roads]` table picks the style; every key is optional:
+
+```toml
+[roads]
+street = "basalt"         # streets and tram streets: asphalt, basalt, cobbles, setts, earth
+paved_street = "basalt"   # the paved street tool
+dirt_road = "earth"       # the dirt road tool
+sidewalk = "crepido"      # concrete, flagstones, crepido (raised Roman footways), none
+markings = false          # lane lines, stop lines, zebras (asphalt only)
+stepping_stones = true    # Roman stepping stones across the street
+gutter = false            # a gutter down the middle (streets without footways)
+lamp = ""                 # an .obj under models/ (no extension); "" for none
+traffic_light = ""
+street_tree = ""
+```
+
+Without the table, the skin's `era` decides:
+
+| Era | Streets | Paved streets | Footways | Furniture |
+|---|---|---|---|---|
+| Antiquity | basalt (*basolato*), stepping stones | basalt | raised *crepidines* | none |
+| Middle Ages | cobbles, a gutter down the middle | cobbles | none: paved house to house | none |
+| Fantasy | the same | the same | none | lanterns |
+| Renaissance | setts | cobbles | flagstones | none |
+| Industrial age | setts | setts | flagstones | lanterns, trees |
+| Modern (and no skin) | asphalt with markings | setts | concrete | lamps, traffic lights, trees |
+
+Highways are always asphalt with lane lines, and railways ballast with
+sleepers. Dirt roads are packed earth with ruts and ragged grassy verges
+in every era.
+
+**View > Streets** (or `--roads`, or `roads` under `[graphics]` in the
+settings file) chooses the detail: **Detailed** (the default; small
+screens such as phones start with Simple), **Simple**
+(no furniture and smaller textures, for slow computers and phones) or
+**Classic** (OpenCity's own road pieces). The choice is remembered.
+
+Each style costs two textures, painted the first time a kind of road shows
+up: the ribbon (128 × 512 texels) and an atlas of 32 junction cells
+(1024 × 512), with mipmaps: about 2.7 MB of video memory per kind of road
+in sight (a quarter of that in Simple). Every kind of road is two draw
+calls, furniture one per colour map.
 
 ## Composed models
 
@@ -371,6 +443,6 @@ place. Ways to get there, roughly by effort:
    import year. Crossing an era boundary would then switch the skin, and
    newly available tools would unlock, so a city plays through history.
 
-Fonts, terrain textures per biome, road textures (the antiquity skin still
-has modern asphalt), and sound packs fit the same override mechanism and can
-be added as needed.
+Fonts, terrain textures per biome and sound packs fit the same override
+mechanism and can be added as needed. Streets already follow the era (see
+[Streets](#streets)).

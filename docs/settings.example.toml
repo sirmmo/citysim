@@ -10,6 +10,9 @@ msaa = 4
 enabled = true
 volume = 0.6
 
+[graphics]
+roads = "full"       # full | simple (no street furniture, smaller textures) | classic (OpenCity's road pieces)
+
 # Map for new cities (menu > New, or start without --load/--geojson).
 [map]
 width = 64

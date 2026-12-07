@@ -45,6 +45,13 @@ Watercraft Pack, City Kits (Suburban, Commercial, Industrial, Roads),
 Factory Kit, Nature Kit, Fantasy Town Kit and Survival Kit by [Kenney](https://www.kenney.nl), released
 under CC0 (public domain). Each folder keeps the kit's `License.txt`.
 
+The street furniture (lamps, traffic lights, the trees along tram streets,
+lanterns) is from the City Kit Roads, Nature Kit and Fantasy Town Kit. The
+street surfaces themselves (asphalt and markings, kerbs and footways, Roman
+basalt and *crepidines*, cobbles, setts, earth, ballast) are painted by
+citysim's own code (`crates/opencity/src/roadart.rs`) and are part of this
+GPL work; no image or model from another game is used for them.
+
 `assets/models/quaternius/town/` holds the town buildings of the Ultimate
 Textured Building Pack by [Quaternius](https://quaternius.com), released
 under CC0 (public domain), trimmed by `scripts/import-quaternius.py`; the
