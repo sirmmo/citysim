@@ -761,6 +761,7 @@ graphic = 370
 needs = { workers = 8, food = 1, upkeep = 0.4 }
 emits = { health = { amount = 10.0, radius = 14, by_road = true } }
 dispatch = { model = "walker", every = 12 }
+heals = 500                                   # people it can care for, with [cohorts]
 
 [[unit]]
 id = "academy"
@@ -770,6 +771,7 @@ graphic = 390
 produce = { research = 1.5 }
 needs = { workers = 5, food = 1, upkeep = 0.3, ideas = 0.5 }
 emits = { education = { amount = 10.0, radius = 12 } }
+teaches = { children = 150 }                 # school places, with [cohorts]
 
 [[unit]]
 id = "quay"
@@ -806,6 +808,7 @@ graphic = 392
 produce = { research = 6 }
 needs = { workers = 12, food = 2, upkeep = 0.9, ideas = 1.5 }
 emits = { education = { amount = 14.0, radius = 22 } }
+teaches = { adults = 400, children = 50 }
 
 # Spectacles: an arena for games and a theatre, both on the town's purse.
 [[unit]]
@@ -825,6 +828,7 @@ graphic = 344
 produce = { ideas = 1, taxes = 0.1 }
 needs = { workers = 6, shoppers = 15, food = 1, upkeep = 0.5 }
 emits = { land_value = { amount = 6.0, radius = 8 } }
+teaches = { all = 60 }
 
 # ---------------------------------------------------------------- government
 [[unit]]
@@ -1020,3 +1024,113 @@ name = "Street sweepers"
 description = "Carts take the muck away each morning: the ward is a better address."
 cost = 20
 emits = { land_value = { amount = 3.0, radius = 8 }, pollution = { amount = -1.5, radius = 8 } }
+
+# ================================================================ society
+# Four mechanics a town plays with or without (File > New city, and
+# City > Mechanics…): social orders with desirability, demand caps, the
+# walk to work, and the people's age, learning and health. See
+# docs/RULES.md#society.
+
+# ---------------------------------------------------------------- orders
+[classes]
+matched = ["workers"]
+overqualified = true    # jobs take richer people when their own class is short
+underqualified = 0.5    # and poorer ones for half their places
+settle = 0.35
+margin = 0.1
+patience = 6
+every = 25
+scale = { land_value = 10, pollution = 20, "Noise.level" = 15, water = 10, education = 10, fire_safety = 10, police_safety = 10, health = 10 }
+
+[[class]]
+id = "labourers"
+name = "Labourers"
+description = "Day labourers, carters and field hands: crowded homes near the work."
+colour = [0.85, 0.55, 0.3]
+share = 0.5
+tax_sensitivity = 0.8
+produce = { residents = 1.2, workers = 1.2, shoppers = 0.8, taxes = 0.5 }
+desirability.residential = { base = 0.8, land_value = 0.1, pollution = -0.25, "people.commute" = -0.3 }
+desirability.commercial = { base = 0.65, customers = 0.3, land_value = -0.1 }
+desirability.industrial = { base = 0.75, workforce = 0.3, land_value = -0.2 }
+
+[[class]]
+id = "artisans"
+name = "Artisans"
+description = "Masters, journeymen and shopkeepers of the guilds: a house over the workshop."
+colour = [0.55, 0.75, 0.35]
+share = 0.35
+requires = { "people.schooling" = { min = 5 } }
+desirability.residential = { base = 0.55, land_value = 0.35, water = 0.15, pollution = -0.45, "Noise.level" = -0.15, police_safety = 0.1, "people.commute" = -0.3 }
+desirability.commercial = { base = 0.3, customers = 0.45, workforce = 0.25, land_value = 0.15 }
+desirability.industrial = { base = 0.3, workforce = 0.5, pollution = -0.1 }
+
+[[class]]
+id = "gentry"
+name = "Merchants and gentry"
+description = "Merchant houses, notaries and the gentry: stone houses on the squares and by the water."
+colour = [0.6, 0.45, 0.9]
+share = 0.15
+tax_sensitivity = 1.4
+produce = { residents = 0.8, workers = 0.8, shoppers = 1.4, taxes = 2.0 }
+requires = { "people.schooling" = { min = 20 } }
+desirability.residential = { base = 0.3, land_value = 0.6, waterside = 0.25, water = 0.1, pollution = -0.8, "Noise.level" = -0.3, police_safety = 0.15, "people.schooling" = 0.2 }
+desirability.commercial = { base = 0.15, customers = 0.3, workforce = 0.3, land_value = 0.4, pollution = -0.3, "people.schooling" = 0.15 }
+desirability.industrial = { base = 0.1, workforce = 0.45, land_value = 0.2, pollution = -0.4, "people.schooling" = 0.3 }
+
+# ---------------------------------------------------------------- caps
+[[cap]]
+id = "greens"
+name = "Wells and greens"
+zones = ["residential"]
+base = 1500
+lifts = { well = 150, arena = 1500, theatre = 400 }
+advice = "Townsfolk want wells, greens and spectacles: build public wells, an arena or a theatre."
+
+[[cap]]
+id = "fairs"
+name = "Fairs and travellers"
+zones = ["commercial"]
+base = 500
+lifts = { quay = 300, arena = 200, theatre = 200, town_hall = 250 }
+advice = "Trade wants travellers and a fair: a quay, a town hall over the market, spectacles."
+
+[[cap]]
+id = "carriage"
+name = "Carriage of goods"
+zones = ["industrial"]
+base = 800
+lifts = { quay = 600, granary = 200 }
+advice = "Crafts must send their wares away: build a quay on the water, or a granary."
+
+[[cap]]
+id = "neighbours"
+name = "Roads to the neighbours"
+zones = ["residential", "commercial", "industrial"]
+base = 1500
+connections = 1000
+advice = "Open the town to its neighbours: run a road off the edge of the map."
+
+# ---------------------------------------------------------------- commute
+# Everyone walks: the walk to work, in minutes per street tile.
+[commute]
+resource = "workers"
+minutes = 1.2
+max = 60
+
+# ---------------------------------------------------------------- cohorts
+[cohorts]
+every = 20
+start = [0.3, 0.58, 0.12]
+childhood = 14
+working = 28
+life = [45, 68]
+births = 0.04
+turnover = 0.05
+newcomers = 10
+schooling = "education"
+care = "health"
+air = { pollution = 25 }
+base_health = 30
+workers = "workers"
+elderly_work = 0.3

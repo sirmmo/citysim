@@ -991,6 +991,7 @@ needs = { workers = 10, power = 6, upkeep = 0.6 }
 round_the_clock = true
 emits = { health = { amount = 10.0, radius = 16, by_road = true } }
 dispatch = { meshes = ["kenney/car-kit/ambulance"], every = 10 }
+heals = 1500                                  # patients it can care for, with [cohorts]
 
 [[unit]]
 id = "school"
@@ -999,6 +1000,7 @@ graphic = 390
 produce = { research = 2 }
 needs = { workers = 6, power = 3, upkeep = 0.4, ideas = 1 }
 emits = { education = { amount = 10.0, radius = 14 } }
+teaches = { children = 400 }                 # school places, with [cohorts]
 
 [[unit]]
 id = "station"
@@ -1135,6 +1137,7 @@ graphic = 391
 produce = { research = 7 }
 needs = { workers = 14, power = 6, upkeep = 0.9, ideas = 3 }
 emits = { education = { amount = 12.0, radius = 20 } }
+teaches = { children = 300, adults = 600 }
 
 [[unit]]
 id = "university"
@@ -1144,6 +1147,7 @@ graphic = 393
 produce = { research = 24 }
 needs = { workers = 40, power = 16, upkeep = 2.6, ideas = 8 }
 emits = { education = { amount = 16.0, radius = 30 } }
+teaches = { adults = 2500 }
 
 # Amenities: places people go to. They take visitors (shoppers, who then
 # have somewhere to go), raise the land value around them, and the museums
@@ -1157,6 +1161,7 @@ graphic = 342
 produce = { ideas = 1.5, taxes = 0.05 }
 needs = { workers = 8, shoppers = 12, power = 4, water = 2, upkeep = 0.5 }
 emits = { land_value = { amount = 5.0, radius = 6 } }
+teaches = { all = 200 }                      # libraries and museums teach every age
 
 [[unit]]
 id = "archaeology_museum"
@@ -1166,6 +1171,7 @@ graphic = 345
 produce = { ideas = 2, taxes = 0.05 }
 needs = { workers = 8, shoppers = 12, power = 4, water = 2, upkeep = 0.6 }
 emits = { land_value = { amount = 4.0, radius = 6 }, education = { amount = 4.0, radius = 10 } }
+teaches = { all = 250 }
 
 [[unit]]
 id = "modern_art_museum"
@@ -1175,6 +1181,7 @@ graphic = 343
 produce = { ideas = 3, taxes = 0.1 }
 needs = { workers = 10, shoppers = 18, power = 6, water = 2, upkeep = 0.8 }
 emits = { land_value = { amount = 7.0, radius = 7 } }
+teaches = { all = 150 }
 
 [[unit]]
 id = "opera_house"
@@ -1639,3 +1646,149 @@ description = "Bollards and one-way streets: less noise and cleaner air, and the
 cost = 60
 bonus = { taxes = -0.05 }
 emits = { "Noise.level" = { amount = -3.0, radius = 8 }, "AirQuality.pm10" = { amount = -2.0, radius = 8 } }
+
+# ================================================================ society
+# Four mechanics a city plays with or without (File > New city, and
+# City > Mechanics…): wealth classes with desirability, demand caps,
+# commute times, and the people's age, schooling and health. A city whose
+# mechanics are off ignores everything below. See docs/RULES.md#society.
+
+# ---------------------------------------------------------------- classes
+# Every home, shop and works has a class. Jobs hire people of their own
+# class (`matched`); each class has its demand, its tax rates and its
+# taste in places: `desirability` scores a place 0..1 per zone from
+# weighted terms (a map layer, `waterside`, `workforce` and `customers`
+# within reach, and the people's `people.commute`, `people.schooling`,
+# `people.health`). A term counts as full at its `scale` (a layer's `max`
+# otherwise). A class settles where it scores at least `settle`; a richer
+# class moves in where it scores `margin` more and wants to come, a
+# poorer one takes over where the class living there no longer wants the
+# place, `patience` checks in a row (one every `every` ticks); a place
+# nobody wants empties.
+[classes]
+matched = ["workers"]
+overqualified = true    # jobs take richer people when their own class is short
+underqualified = 0.5    # and poorer ones for half their places
+settle = 0.35
+margin = 0.1
+patience = 6
+every = 25
+scale = { land_value = 12, pollution = 30, crime = 10, "AirQuality.pm10" = 15, "Noise.level" = 15, water_pollution = 12, education = 10, fire_safety = 10, police_safety = 10, health = 10 }
+
+[[class]]
+id = "low"
+name = "Working class"
+description = "Factory hands, shop staff and cleaners: many to a home, and little to spare."
+colour = [0.90, 0.55, 0.25]
+share = 0.45
+tax_sensitivity = 0.8
+produce = { residents = 1.15, workers = 1.15, shoppers = 0.85, taxes = 0.6 }
+desirability.residential = { base = 0.8, land_value = 0.1, pollution = -0.3, crime = -0.15, "people.commute" = -0.3 }
+desirability.commercial = { base = 0.6, customers = 0.35, land_value = -0.1, crime = -0.1 }
+desirability.industrial = { base = 0.75, workforce = 0.3, land_value = -0.2 }
+
+[[class]]
+id = "middle"
+name = "Middle class"
+description = "Clerks, teachers and skilled trades: a family house, a car, and an eye on the schools."
+colour = [0.35, 0.75, 0.45]
+share = 0.35
+requires = { "people.schooling" = { min = 15 } }
+desirability.residential = { base = 0.55, land_value = 0.35, waterside = 0.1, pollution = -0.5, "AirQuality.pm10" = -0.15, "Noise.level" = -0.15, crime = -0.3, "people.commute" = -0.35, education = 0.1 }
+desirability.commercial = { base = 0.3, customers = 0.45, workforce = 0.25, land_value = 0.15, crime = -0.2 }
+desirability.industrial = { base = 0.3, workforce = 0.5, pollution = -0.15, crime = -0.1 }
+
+[[class]]
+id = "high"
+name = "Well-off"
+description = "Managers, doctors and owners: big homes by the parks and the water, offices and laboratories that need the educated."
+colour = [0.45, 0.55, 1.0]
+share = 0.2
+tax_sensitivity = 1.4
+produce = { residents = 0.8, workers = 0.85, shoppers = 1.3, taxes = 1.9 }
+needs = { power = 1.2, water = 1.2, workers = 0.9 }
+requires = { crime = { max = 4 }, "people.schooling" = { min = 40 } }
+desirability.residential = { base = 0.3, land_value = 0.6, waterside = 0.25, pollution = -0.8, "AirQuality.pm10" = -0.25, "Noise.level" = -0.25, water_pollution = -0.15, crime = -0.5, "people.commute" = -0.3, "people.schooling" = 0.2, education = 0.1 }
+desirability.commercial = { base = 0.15, customers = 0.25, workforce = 0.35, land_value = 0.35, pollution = -0.3, crime = -0.3, "people.schooling" = 0.2 }
+desirability.industrial = { base = 0.1, workforce = 0.45, land_value = 0.2, pollution = -0.5, crime = -0.2, "people.schooling" = 0.35 }
+
+# ---------------------------------------------------------------- caps
+# Demand stops at a cap until amenities lift it. A cap measures residents
+# for homes and jobs for the rest (`counts` to choose); each working
+# building in `lifts` adds its amount (times its satisfaction), and each
+# road or railway off the map edge `connections`.
+[[cap]]
+id = "recreation"
+name = "Parks and recreation"
+zones = ["residential"]
+base = 2500
+lifts = { park = 400, stadium = 3000, amusement_park = 2500, observation_tower = 600, wetland = 150 }
+advice = "Residents want somewhere to go: build parks, a stadium or an amusement park."
+
+[[cap]]
+id = "culture"
+name = "Culture"
+zones = ["residential", "commercial"]
+classes = ["high"]
+base = 400
+lifts = { museum = 300, archaeology_museum = 300, modern_art_museum = 600, opera_house = 1000, university = 400 }
+advice = "The well-off want culture before they settle: museums, an opera house, a university."
+
+[[cap]]
+id = "business"
+name = "Business links"
+zones = ["commercial"]
+base = 1000
+lifts = { airport = 2500, station = 300, harbour = 200, opera_house = 400, museum = 150, modern_art_museum = 300, observation_tower = 300, stadium = 300 }
+advice = "Offices and shops want visitors and a name: an airport, a railway station, landmarks and museums."
+
+[[cap]]
+id = "freight"
+name = "Freight"
+zones = ["industrial"]
+base = 1500
+lifts = { seaport = 3000, station = 500, harbour = 400, airport = 600 }
+advice = "Industry must ship what it makes: build a seaport, a railway station or a harbour."
+
+[[cap]]
+id = "neighbours"
+name = "Neighbour connections"
+zones = ["residential", "commercial", "industrial"]
+base = 2500
+connections = 2000
+advice = "Connect the city to its neighbours: run a road or a railway off the edge of the map."
+
+# ---------------------------------------------------------------- commute
+# Workers' trips are commutes: their time (street tiles, slowed by traffic,
+# by the quickest of car, highway, bus, tram, metro, train or boat) in
+# `minutes`. Getting the car out and parking costs `park` tiles, and people
+# walk (at `walk` times street speed) when that is quicker.
+[commute]
+resource = "workers"
+minutes = 1.5
+max = 60
+walk = 0.4
+park = 3
+
+# ---------------------------------------------------------------- cohorts
+# The people of each home: children, adults and elderly, their schooling
+# (0 to 100) and their health. Schools, high schools, universities and
+# museums (`teaches`) teach within their places and where `education`
+# reaches; hospitals (`heals`) care within their places where `health`
+# reaches; dirty air costs health. Health lengthens lives and, with the
+# share of adults, sets how many workers a home has.
+[cohorts]
+every = 20
+start = [0.22, 0.62, 0.16]
+childhood = 18
+working = 45
+life = [62, 86]
+births = 0.025
+turnover = 0.06
+newcomers = 30
+schooling = "education"
+care = "health"
+air = { pollution = 20, "AirQuality.pm10" = 15 }
+base_health = 40
+workers = "workers"
+elderly_work = 0.2
