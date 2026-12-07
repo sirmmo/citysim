@@ -1,0 +1,18 @@
+# Software studio (44): a glassy studio with a terrace. Written by scripts/gen-business.py; CC0 parts.
+variants = 8
+
+[[slot]]
+parts = ["../kenney/city-commercial/building-a.obj", "../kenney/city-commercial/building-c.obj", "../kenney/city-commercial/building-d.obj"]
+size = [0.8, 0.7]
+at = [0.1, 0.0, 0.08]
+tints = [[1, 1, 1], [0.9, 0.95, 1.0], [0.95, 1.0, 0.97]]
+
+[[slot]]
+parts = ["../kenney/city-suburban/planter.obj"]
+size = [0.3, 0.15]
+at = [0.1, 0.0, 0.82]
+
+[[slot]]
+parts = ["../kenney/city-commercial/detail-parasol-a.obj", ""]
+size = [0.18, 0.18]
+at = [0.65, 0.0, 0.8]

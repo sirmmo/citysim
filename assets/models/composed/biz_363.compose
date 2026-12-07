@@ -1,0 +1,25 @@
+# Casino (363): a gaudy casino with its awnings and lamps. Written by scripts/gen-business.py; CC0 parts.
+variants = 8
+
+[[slot]]
+parts = ["../kenney/city-commercial/building-k.obj", "../kenney/city-commercial/building-m.obj"]
+size = [1.8, 1.4]
+at = [0.1, 0.0, 0.1]
+tints = [[1.0, 0.85, 0.55], [1.0, 0.75, 0.6]]
+
+[[slot]]
+parts = ["../kenney/city-commercial/detail-awning-wide.obj"]
+size = [1.2, 0.25]
+at = [0.4, 0.0, 1.5]
+
+[[slot]]
+parts = ["../kenney/city-roads/light-square.obj"]
+size = [0.1, 0.24]
+height = 0.6
+at = [0.15, 0.0, 1.7]
+
+[[slot]]
+parts = ["../kenney/city-roads/light-square.obj"]
+size = [0.1, 0.24]
+height = 0.6
+at = [1.75, 0.0, 1.7]

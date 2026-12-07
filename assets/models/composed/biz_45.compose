@@ -1,0 +1,31 @@
+# Electronics plant (45): white clean-room halls and a lawn. Written by scripts/gen-business.py; CC0 parts.
+variants = 8
+
+[[slot]]
+parts = ["../kenney/city-industrial/building-q.obj", "../kenney/city-industrial/building-r.obj"]
+size = [1.8, 1.1]
+at = [0.1, 0.0, 0.1]
+tints = [[0.95, 0.97, 1.0], [0.9, 0.95, 1.0]]
+
+[[slot]]
+parts = ["../kenney/city-commercial/building-b.obj", "../kenney/city-commercial/building-e.obj"]
+size = [0.8, 0.6]
+at = [0.1, 0.0, 1.3]
+tints = [[1, 1, 1], [0.9, 0.95, 1.0], [0.95, 1.0, 0.97]]
+
+[[slot]]
+parts = ["../kenney/factory/screen-panel-wide.obj", "../kenney/factory/scanner-high.obj"]
+size = [0.3, 0.2]
+at = [1.1, 0.0, 1.35]
+
+[[slot]]
+parts = ["../kenney/nature/tree_oak.obj", "../kenney/nature/tree_default.obj", "../kenney/nature/tree_fat.obj", "../kenney/nature/tree_detailed.obj", ""]
+size = [0.35, 0.35]
+at = [1.5, 0.0, 1.5]
+rotations = [0, 90, 180, 270]
+
+[[slot]]
+parts = ["../kenney/nature/tree_oak.obj", "../kenney/nature/tree_default.obj", "../kenney/nature/tree_fat.obj", "../kenney/nature/tree_detailed.obj", ""]
+size = [0.35, 0.35]
+at = [1.05, 0.0, 1.65]
+rotations = [0, 90, 180, 270]

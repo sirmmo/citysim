@@ -1,0 +1,23 @@
+# Data centre (367): windowless server halls and cooling tanks. Written by scripts/gen-business.py; CC0 parts.
+variants = 8
+
+[[slot]]
+parts = ["../kenney/city-industrial/building-n.obj", "../kenney/city-industrial/building-o.obj"]
+size = [1.8, 1.1]
+at = [0.1, 0.0, 0.1]
+tints = [[0.95, 0.95, 0.97]]
+
+[[slot]]
+parts = ["../kenney/city-industrial/detail-tank.obj"]
+size = [0.4, 0.4]
+at = [0.2, 0.0, 1.35]
+
+[[slot]]
+parts = ["../kenney/city-industrial/detail-tank.obj"]
+size = [0.4, 0.4]
+at = [0.7, 0.0, 1.35]
+
+[[slot]]
+parts = ["../kenney/factory/pipe-large-long.obj", "../kenney/factory/pipe-large.obj"]
+size = [0.6, 0.25]
+at = [1.2, 0.0, 1.45]

@@ -1,0 +1,67 @@
+# Waste depot (365): piles of crates and barrels behind a fence, a tank and a crane. Written by scripts/gen-business.py; CC0 parts.
+variants = 8
+
+[[slot]]
+parts = ["../kenney/factory/box-large.obj", "../kenney/factory/box-wide.obj", "../kenney/factory/box-long.obj"]
+size = [0.6, 0.6]
+at = [0.2, 0.0, 0.2]
+tints = [[0.75, 0.75, 0.72], [0.7, 0.68, 0.62]]
+
+[[slot]]
+parts = ["../kenney/factory/box-large.obj", "../kenney/factory/box-wide.obj", "../kenney/factory/box-long.obj"]
+size = [0.6, 0.6]
+at = [0.9, 0.0, 0.3]
+tints = [[0.75, 0.75, 0.72], [0.7, 0.68, 0.62]]
+
+[[slot]]
+parts = ["../kenney/factory/box-large.obj", "../kenney/factory/box-wide.obj", "../kenney/factory/box-long.obj"]
+size = [0.6, 0.6]
+at = [0.3, 0.0, 1.0]
+tints = [[0.75, 0.75, 0.72], [0.7, 0.68, 0.62]]
+
+[[slot]]
+parts = ["../kenney/factory/box-large.obj", "../kenney/factory/box-wide.obj", "../kenney/factory/box-long.obj"]
+size = [0.6, 0.6]
+at = [1.2, 0.0, 1.1]
+tints = [[0.75, 0.75, 0.72], [0.7, 0.68, 0.62]]
+
+[[slot]]
+parts = ["../kenney/city-industrial/detail-tank-large.obj", "../kenney/city-industrial/detail-tank.obj"]
+size = [0.7, 0.7]
+at = [2.0, 0.0, 0.3]
+tints = [[0.75, 0.75, 0.72], [0.7, 0.68, 0.62]]
+
+[[slot]]
+parts = ["../kenney/factory/crane.obj", "../kenney/factory/crane-magnet.obj"]
+size = [0.6, 0.6]
+at = [2.0, 0.0, 1.4]
+
+[[slot]]
+parts = ["../kenney/survival/barrel.obj"]
+size = [0.2, 0.2]
+at = [0.4, 0.0, 2.0]
+
+[[slot]]
+parts = ["../kenney/survival/barrel.obj"]
+size = [0.2, 0.2]
+at = [0.7, 0.0, 2.1]
+
+[[slot]]
+parts = ["../kenney/survival/barrel.obj"]
+size = [0.2, 0.2]
+at = [1.0, 0.0, 1.95]
+
+[[slot]]
+parts = ["../kenney/city-suburban/fence-1x3.obj"]
+size = [0.95, 0.08]
+at = [0.05, 0.0, 2.9]
+
+[[slot]]
+parts = ["../kenney/city-suburban/fence-1x3.obj"]
+size = [0.95, 0.08]
+at = [1.0, 0.0, 2.9]
+
+[[slot]]
+parts = ["../kenney/city-suburban/fence-1x3.obj"]
+size = [0.95, 0.08]
+at = [1.95, 0.0, 2.9]
