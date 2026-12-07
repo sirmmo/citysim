@@ -156,6 +156,10 @@ pub struct CapDef {
     /// Without kinds it holds its whole zones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<String>,
+    /// Its `base` when it holds the kinds it names (fewer buildings than
+    /// the whole zone); left out, `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branches_base: Option<f32>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -211,6 +215,13 @@ pub struct CohortDef {
     pub turnover: f32,
     /// Schooling (0 to 100) of the people who move in.
     pub newcomers: f32,
+    /// How far the schooling of the people moving in follows the city's
+    /// own when it is higher (0: always `newcomers`; 1: the city's):
+    /// schooled towns draw schooled people.
+    pub follow: f32,
+    /// How fast adults learn at college: the share of the gap to what
+    /// the colleges around can teach, closed in a year.
+    pub study: f32,
     /// Map layer of school coverage (full at the layer's `max`).
     pub schooling: String,
     /// Map layer of health care coverage.
@@ -237,6 +248,8 @@ impl Default for CohortDef {
             births: 0.025,
             turnover: 0.06,
             newcomers: 25.0,
+            follow: 0.0,
+            study: 0.25,
             schooling: "education".into(),
             care: "health".into(),
             air: BTreeMap::new(),
@@ -298,6 +311,9 @@ impl Mechanics {
         ageing: true,
         preservation: true,
     };
+    /// What a new city plays with: every mechanic but ageing utilities,
+    /// which a player switches on when they want the upkeep (⚙ Mechanics).
+    pub const NEW_CITY: Mechanics = Mechanics { ageing: false, ..Mechanics::ALL };
     pub const NAMES: [&'static str; 11] = ["classes", "caps", "commute", "cohorts", "branches", "deals", "rewards", "jails", "fire", "ageing", "preservation"];
 
     pub fn is_off(&self) -> bool {
@@ -379,15 +395,17 @@ impl Mechanics {
         }
     }
 
-    /// `all`, `none`, or a list such as `classes,commute`.
+    /// `all`, `default` (a new city's: all but ageing), `none`, or a list
+    /// such as `classes,commute` (`default,ageing` adds to the default).
     pub fn parse(text: &str) -> Result<Mechanics, String> {
         let mut m = Mechanics::default();
         for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             match part {
                 "all" => m = Mechanics::ALL,
+                "default" => m = Mechanics::NEW_CITY,
                 "none" => m = Mechanics::default(),
                 p if Self::NAMES.contains(&p) => m.set(p, true),
-                p => return Err(format!("unknown mechanic {p:?} (all, none, {})", Self::NAMES.join(", "))),
+                p => return Err(format!("unknown mechanic {p:?} (all, default, none, {})", Self::NAMES.join(", "))),
             }
         }
         Ok(m)
@@ -528,6 +546,9 @@ impl Ruleset {
             }
             if let Some(r) = &cap.counts {
                 resource(r, &at)?;
+            }
+            if cap.branches_base.is_some_and(|b| !(b.is_finite() && b >= 0.0)) {
+                return Err(format!("{at}: branches_base must be 0 or more"));
             }
         }
         if let Some(c) = &self.commute {
@@ -1771,6 +1792,16 @@ impl GlassBox {
         let r_children = ratio(seats[0] + seats[2] * 0.5, people[0]);
         let r_adults = ratio(seats[1] + seats[2] * 0.5, people[1] + people[2]);
         let r_care = ratio(beds, everyone);
+        // People moving in bring the schooling of the city they come to,
+        // as far as `follow` says, when it is higher than `newcomers`.
+        let (mut taught, mut grown) = (0.0f32, 0.0f32);
+        for (key, n) in &homes {
+            if let Some(f) = self.units[key].folk {
+                taught += f.schooling[1] * n * (f.ages[1] + f.ages[2]);
+                grown += n * (f.ages[1] + f.ages[2]);
+            }
+        }
+        let arriving = if grown > 0.0 { c.newcomers.max(c.newcomers + c.follow * (taught / grown - c.newcomers)) } else { c.newcomers };
         let mut totals = [0.0f32; 3];
         let (mut learn, mut health, mut life, mut weight) = ([0.0f32; 2], 0.0f32, 0.0f32, 0.0f32);
         for (key, n) in homes {
@@ -1779,8 +1810,8 @@ impl GlassBox {
             let (cs, cc) = (cover(school), cover(care));
             let dirt: f32 = air.iter().map(|&(li, h, m)| h * (self.layers[li][i] / m).clamp(0.0, 1.0)).sum();
             let st = self.units.get_mut(&key).unwrap();
-            let place = Place { schooling: cs * r_children, college: cs * r_adults, care: cc * r_care, dirt };
-            let f = grow_older(st.folk.unwrap_or_else(|| newcomers(c)), c, dt, place);
+            let place = Place { schooling: cs * r_children, college: cs * r_adults, care: cc * r_care, dirt, newcomers: arriving };
+            let f = grow_older(st.folk.unwrap_or_else(|| Folk { schooling: [arriving; 2], ..newcomers(c) }), c, dt, place);
             let ages = f.ages;
             st.folk = Some(f);
             for (t, a) in totals.iter_mut().zip(ages) {
@@ -1952,13 +1983,15 @@ pub fn neighbour_connections(layer: &BuildingLayer) -> u32 {
 
 /// What a home's place gives its people: school and college places within
 /// reach (0..1: coverage times the share of places to go round), care
-/// likewise, and the health dirty air takes.
+/// likewise, the health dirty air takes, and the schooling of the people
+/// who move in (0: the rules' `newcomers`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
     pub schooling: f32,
     pub college: f32,
     pub care: f32,
     pub dirt: f32,
+    pub newcomers: f32,
 }
 
 /// One step (`dt` years) in the life of a home's people: children grow up,
@@ -1984,9 +2017,9 @@ pub fn grow_older(mut f: Folk, c: &CohortDef, dt: f32, place: Place) -> Folk {
     }
     let college = 100.0 * place.college;
     if college > f.schooling[1] {
-        f.schooling[1] += (college - f.schooling[1]) * step(0.25);
+        f.schooling[1] += (college - f.schooling[1]) * step(c.study);
     }
-    f.schooling[1] += (c.newcomers - f.schooling[1]) * step(c.turnover);
+    f.schooling[1] += (c.newcomers.max(place.newcomers) - f.schooling[1]) * step(c.turnover);
     let target = (c.base_health + (100.0 - c.base_health) * place.care - place.dirt).clamp(0.0, 100.0);
     f.health += (target - f.health) * step(0.7);
     f.ages = ages;
@@ -2041,7 +2074,7 @@ mod tests {
     fn ages_settle_where_births_and_deaths_balance() {
         let c = CohortDef::default();
         let mut f = newcomers(&c);
-        let place = Place { schooling: 1.0, college: 0.0, care: 1.0, dirt: 0.0 };
+        let place = Place { schooling: 1.0, college: 0.0, care: 1.0, dirt: 0.0, newcomers: 0.0 };
         for _ in 0..400 {
             f = grow_older(f, &c, 0.5, place);
         }
@@ -2066,7 +2099,7 @@ mod tests {
         let run = |schooling: f32| {
             let mut f = newcomers(&c);
             for _ in 0..80 {
-                f = grow_older(f, &c, 0.5, Place { schooling, college: 0.0, care: 0.5, dirt: 0.0 });
+                f = grow_older(f, &c, 0.5, Place { schooling, college: 0.0, care: 0.5, dirt: 0.0, newcomers: 0.0 });
             }
             f.schooling
         };
@@ -2081,7 +2114,7 @@ mod tests {
         let run = |dirt: f32| {
             let mut f = newcomers(&c);
             for _ in 0..40 {
-                f = grow_older(f, &c, 0.5, Place { schooling: 0.5, college: 0.0, care: 0.8, dirt });
+                f = grow_older(f, &c, 0.5, Place { schooling: 0.5, college: 0.0, care: 0.8, dirt, newcomers: 0.0 });
             }
             f
         };
@@ -2093,6 +2126,10 @@ mod tests {
     #[test]
     fn mechanics_parse_and_list() {
         assert_eq!(Mechanics::parse("all").unwrap(), Mechanics::ALL);
+        assert_eq!(Mechanics::parse("default").unwrap(), Mechanics::NEW_CITY);
+        let new_city = Mechanics::NEW_CITY;
+        assert_eq!(new_city.list(), "classes,caps,commute,cohorts,branches,deals,rewards,jails,fire,preservation", "a new city plays without ageing utilities");
+        assert_eq!(Mechanics::parse("default,ageing").unwrap(), Mechanics::ALL);
         assert!(Mechanics::parse("none").unwrap().is_off());
         let m = Mechanics::parse("classes, commute").unwrap();
         assert!(m.classes && m.commute && !m.caps && !m.cohorts);

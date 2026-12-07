@@ -426,6 +426,8 @@ impl GlassBox {
                         continue;
                     }
                     let Some(&limit) = limits.get(k) else { continue };
+                    // Holding a few kinds, it may start lower than for a zone.
+                    let limit = cap.branches_base.map_or(limit, |b| limit - cap.base + b);
                     // A cap naming several branches holds them together.
                     let size: f32 = cap.branches.iter().filter_map(|x| rules.branch(x)).map(|x| held[k * n + x]).sum();
                     let f = ((limit - size) / (limit * crate::society::CAP_SOFT).max(1.0)).clamp(0.0, 1.0);
