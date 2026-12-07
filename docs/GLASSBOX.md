@@ -98,7 +98,11 @@ metric *X*; `test global demand.<zone>` reads a zone's demand (*citysim*), and
 schooling, health and commute when the city plays with them (*citysim*, see
 [RULES.md](RULES.md#society)). A zone rule's `test map` and a unit rule's
 `map … atLeast` can read the society maps (`people.schooling`,
-`desire.high`…) like layers; map rules read layers only.
+`desire.high`, `desire.hightech`…) like layers, and the maps of the
+mechanics of 0.2.91 (`fire.risk`, `utilities.wear`, `historic`); map rules
+read layers only. The kinds of industry and business, rewards, deals,
+jails, fire risk, wear and preservation are sections of the rules file,
+not of the script (see [RULES.md](RULES.md#business-deals-rewards-and-upkeep)).
 Zone rules leave alone the plots that rest after their building was abandoned. Zone rules run alongside the demand-driven growth of the rules
 file. Set `base_demand` to 0 and leave a density's demand terms empty to let
 zone rules alone decide what gets built.

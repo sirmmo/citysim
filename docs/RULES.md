@@ -1200,6 +1200,241 @@ Data layer lists them after the rules' layers, and `requires` can name
 them. With their mechanic off they do not exist and conditions on them
 hold.
 
+## Business, deals, rewards and upkeep
+
+Seven more **mechanics** (0.2.91), each a section of the rules and each
+switched on or off per city, like those of [Society](#society):
+
+| Mechanic | Id | Rules | What it does |
+|---|---|---|---|
+| Kinds of industry and business | `branches` | `[[branch]]`, `[branches]` | farms, dirty industry, manufacturing, high-tech; shops and offices: each grows its own buildings by its own demand and desirability |
+| Deals with the neighbours | `deals` | `[neighbour_deals]` | towns of a region sell one another power, water and rubbish disposal |
+| Rewards and business deals | `rewards` | `[[reward]]`, `[[deal]]` | buildings earned by how the city does; money a month for a building nobody wants |
+| Jails | `jails` | `[jails]`, `jail` on units | police hold the criminals they catch; full jails weaken them |
+| Fire risk | `fire` | `[fire_risk]`, `fire_risk` on units and kinds | each building's own risk, by age, size, kind and coverage |
+| Ageing utilities | `ageing` | `[ageing]` | plants, pumps and the mains wear; refurbish or replace |
+| Historic preservation | `preservation` | `[preservation]` | a building marked historic is never redeveloped |
+
+- **On or off:** a new city plays with every mechanic its rules describe;
+  ⚙ Mechanics, the New City dialog, `--mechanics` (ids above, `all`,
+  `none`) and MCP `mechanics` switch them. Scenarios and packs play with
+  them off.
+- **Old saves:** cities saved before 0.2.91 load with these seven off and
+  play exactly as they did (a 0.2.90 save keeps its four society
+  mechanics). The switches are written to a save only when on, and the
+  engine looks at none of these sections while they are off. The units the
+  sections add stand at the end of the rules' list, so older saves keep
+  their numbering; nothing builds them while the mechanics are off.
+- **Before 1800** there is no crime map, so the pre-industrial rules have
+  no jails; everything else has a period version (below).
+
+### Kinds of industry and business
+
+```toml
+[branches]
+settle = 0.3       # desirability a kind needs to settle on a plot
+margin = 0.1       # how much more a kind must want a place to take it over
+patience = 6       # checks in a row before a building turns over
+every = 25         # ticks between checks
+
+[[branch]]
+id = "hightech"
+name = "High-tech"
+zone = "industrial"
+share = 0.1                                   # its part of the zone's demand
+units = [["software_studio"], ["software_studio", "electronics_plant"], ["electronics_plant", "research_park"]]
+demand = [{ resource = "workers", from = "undelivered", class = "high", weight = 0.4 }]
+desirability = { base = 0.15, "people.schooling" = 0.6, pollution = -0.7, land_value = 0.25, workforce = 0.3 }
+requires = { "people.schooling" = { min = 30 }, pollution = { max = 18 } }
+classes = ["middle", "high"]                  # who works there (with wealth classes)
+replaces = ["heavy", "manufacturing"]         # kinds it takes over from
+fire_risk = 0.8
+```
+
+- **Units:** one list per density of the zone, low to high: the buildings
+  a plot of that density grows through, level by level (in city builder
+  mode on a ladder zone, all of them in turn). Every unit belongs to one
+  kind at most. Without the mechanic, zones grow their own `densities`.
+- **Demand:** the zone's demand (after its caps, the most any class has)
+  times `share` over the zone's kinds' shares, plus its own `demand` terms
+  (a term with a `class` reads that class's balance; without wealth
+  classes, the city's times the class's share), smoothed.
+- **Settling:** an empty plot of a zone in demand goes to a kind whose
+  demand is positive, that wants the place at least `settle` and whose
+  `requires` hold there, picked by demand times desirability squared;
+  then, with wealth classes, to one of the kind's `classes`. Buildings
+  level up while their kind is in demand.
+- **Taking over:** every `every` ticks a building whose place another kind
+  wants more (one that `replaces` its kind, fits there, is in demand, and
+  scores at least `settle + margin` and `margin` above the kind standing
+  there) counts a check; after `patience` checks in a row it is rebuilt
+  as that kind, at the same rung of its ladder (or the first). Dirty
+  industry gives way to manufacturing, then to high-tech, as schooling
+  rises and the air clears. A historic building never turns over.
+- **Caps:** a `[[cap]]` with `branches = [...]` holds those kinds alone,
+  all of them together (freight holds farms, dirty industry and
+  manufacturing; business links the offices). Without the mechanic it
+  holds its zones as a whole, as before.
+- **Shown:** demand bars per kind in the City panel, View > Data layer >
+  *Kinds of industry and business* (each building in its kind's colour)
+  and *Desirability: <kind>*, the inspector, the graphs (*Demand by kind*,
+  *Kinds*). `desire.<kind>` is a society map that rules can `require`.
+
+The shipped kinds:
+
+| Rules | Zone | Kinds |
+|---|---|---|
+| Modern | industrial | Farms (market garden, dairy, arable farm: big cheap land, little smoke, low-skill), Dirty industry (scrapyard to steelworks: working class, smoke), Manufacturing (food works, hangar, container yard, assembly plant, aircraft works), High-tech (software studio, electronics plant, research park: schooled people and clean air) |
+| Modern | commercial | Shops and services (snack bar to grand hotel), Offices (insurance office, bank, office block, business centre, skyscraper: middle classes and the well-off) |
+| Before 1800 | fields and crafts | Farms, Quarries and mines, Mills (windmill, watermill), Smithies and workshops, Guild crafts (weavers, craft hall, printing house: for those who learnt their letters) |
+| Before 1800 | commercial | Market trade, Counting houses (scriveners, counting house, bank house, exchange) |
+
+### Deals with the neighbours
+
+```toml
+[neighbour_deals]
+resources = ["power", "water", "waste"]   # what towns may deal in
+prices = { waste = 0.04 }                 # per unit, for a fair fee (else the resource's `price`)
+penalty = 0.5                             # share of a month's fee per share not delivered
+strikes = 3                               # months short in a row before the deal ends
+break_fee = 2                             # months of fees the side that cancels pays
+```
+
+- **A deal** is so much per tick of a resource, from a seller to a
+  neighbour, for a fee a month, for some months or until cancelled. It
+  goes through crossings joined on both sides of the shared edge that
+  carry it: a power line (or a street) for power, a **water main** (pipes
+  on an edge tile are now border crossings, mirrored on the neighbour's
+  map) for water, a road for the rubbish trucks. Automatic trade between
+  towns is unchanged: water moves only under a deal.
+- **Offers:** a town offers to sell or to buy; the other accepts or
+  declines. A town nobody plays answers at once, from its summary: it
+  sells if it has 80% of the amount to spare at no less than 80% of a fair
+  fee, and buys if it lacks 30% of it at no more than 130%. Towns nobody
+  plays also offer to sell what they have to spare and the open town
+  lacks, now and then.
+- **Each month** each town settles its own side. The seller sends the
+  amount through its gates (as far as it has it to spare), is paid the fee
+  for the share it delivered and pays `penalty` × fee × the share it
+  missed when under 90%. The buyer takes in what is sent (as far as its
+  buildings need it), pays the fee for the share delivered and receives
+  the penalty. A seller short `strikes` months in a row loses the deal.
+  A town nobody plays cannot run its side: its summary (what it had to
+  spare when last played, against all it sells) stands in.
+- **Cancelling** costs the side that cancels `break_fee` months of fees,
+  which the other side collects at its next month's end.
+- **Where:** in the region file (`contracts`), so both towns see the same
+  deals; on a region server, through `POST /deal` (offer, accept, decline,
+  cancel, the seller's monthly report, and collecting what is owed).
+- Before 1800: grain and the carting away of refuse, by road.
+
+### Rewards and business deals
+
+```toml
+[[reward]]
+id = "courthouse"
+name = "Courthouse"
+unit = "courthouse"                       # the building it lets the city build
+population = 3000                         # what it takes: people, approval (0-1),
+buildings = { police_station = 2 }        # years, funds, schooling, buildings standing
+cost = 6000
+news = "The city is big enough for a court of its own."
+
+[[deal]]
+id = "casino"
+name = "Casino"
+unit = "casino"                           # its building, placed by the mayor
+monthly = 900                             # paid while it stands
+penalty = 6                               # months of it to end the deal early
+downside = "Crime around it, and noise at night."
+
+[[event]]
+id = "casino_offer"
+name = "A casino wants to open"
+text = "…"
+[[event.choice]]
+label = "Sign the deal"
+effect = { deal = "casino", approval = -1 }
+[[event.choice]]
+label = "Refuse"
+```
+
+- **Rewards** are checked at each month's end; once all conditions hold the
+  reward is earned for good and the news says so. The Rewards and deals
+  window shows each reward, how far the city is and what it still needs.
+  An earned reward is placed with the **Landmark** tool (its Build
+  button), at most `limit` of them. A unit named by a reward (the
+  university) cannot be built with its own tool until the reward is
+  earned. Its effects are its unit's: approval, land value, school
+  places, cells, a lift to a cap (the botanical garden lifts recreation,
+  the convention centre business links).
+- **Business deals** are offered by events whose choice has `deal = …`
+  (such events never come up for a city without the mechanic). Signed, the
+  deal's building is placed from the window within `place_within` months
+  (six), free; it pays `monthly` at each month's end while it stands, for
+  `months` (0: for good). Ending it, or pulling its building down, costs
+  `penalty` months of its money. The downside is the building's: crime,
+  smoke, noise, land value, approval, or a great appetite for power.
+- Modern rewards: founder's statue, mayor's residence, courthouse,
+  botanical garden, university charter, convention centre. Deals: casino,
+  military base, waste importer, private prison, data centre. Before 1800:
+  founder's column, governor's villa, triumphal arch, forum, cathedral,
+  guild hall; a gaming house, a garrison, a tannery, a county gaol.
+
+### Jails, fire risk, ageing and preservation
+
+```toml
+[jails]
+layer = "crime"            # what police catch criminals from
+coverage = "police_safety"
+arrests = 0.002            # caught a tick per point of crime in the town, times the share covered
+release = 0.004            # share of those held who go free each tick
+crowding = 0.6             # effect the police lose when the jails are full
+crowded = 0.8              # share of the cells taken where they start to lose it
+
+[fire_risk]
+disaster = "fire"
+age = 0.15                 # added per year a building has stood as it is
+level = 0.25               # added per level above the first
+coverage = 0.6             # taken away under full fire coverage
+max = 5
+
+[ageing]
+wear = { coal_plant = 0.04, pumping_station = 0.04 }   # condition lost a year
+loss = 0.4                 # a unit worn out makes 60%
+refurbish = 0.4            # share of building it new, times the wear
+mains = 0.04               # the water mains' wear a year
+mains_resource = "water"
+leaks = 0.4                # what worn-out mains lose
+renew = 3                  # per tile of pipe
+
+[preservation]
+cost = 40                  # per tile
+emits = { land_value = { amount = 1.5, radius = 4 } }
+```
+
+- **Jails:** units with `jail` (police stations 40 cells, the courthouse
+  150, the prison 800) hold the criminals caught; cells count by how well
+  the building works. Past `crowded`, the police lose up to `crowding` of
+  their effect on crime (their negative crime emissions), and crime
+  rises. City panel: *Jails, fire and wear*; graphs: *Jails*.
+- **Fire risk:** 1 for a new house, times the unit's and its kind's
+  `fire_risk` (a tank farm 2.5, a refinery 3, dirty industry 1.8, a
+  bakery 1.5 before 1800). It decides where a fire breaks out (by risk),
+  how readily it passes next door, and, as the city's mean, how often
+  fires come. View > Data layer > *Fire risk*.
+- **Ageing:** a unit's `condition` (1 new) falls by its `wear` a year; it
+  makes `1 - loss × (1 - condition)` of what it would (a well or a tower,
+  which makes nothing, covers that much less). The inspector shows the
+  condition and refurbishes it (`refurbish` × what building it costs ×
+  the wear); pulling it down and building anew does the same. The mains
+  leak `leaks × (1 - condition)` of the water made; the City panel renews
+  them. View > Data layer > *Wear of utilities*. Roads do not wear yet.
+- **Preservation:** the inspector marks a home, shop or works historic
+  (`cost` a tile): it never levels up or down, changes class or kind, or
+  turns over, and emits `emits` around it as a landmark. View > Data
+  layer > *Historic buildings*.
+
 ## Playing
 
 * The zone tools show a **Low / Medium / High** density switch.

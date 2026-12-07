@@ -44,7 +44,7 @@ the rules sets, tech trees, policy files and model sizes.
 
 | Tool | What it does |
 |---|---|
-| `new_city` | Generates a new map, replacing the open city. Arguments: `width`, `length`, `seed`, `relief`, `water`, `shape`, `trees`; `flat` for an empty flat map; `rules` (`glassbox`, `pre-industrial`, or none for classic OpenCity); `demo` for the demo town; `mechanics` (`all` by default, `none`, or `classes,caps,commute,cohorts`). |
+| `new_city` | Generates a new map, replacing the open city. Arguments: `width`, `length`, `seed`, `relief`, `water`, `shape`, `trees`; `flat` for an empty flat map; `rules` (`glassbox`, `pre-industrial`, or none for classic OpenCity); `demo` for the demo town; `mechanics` (`all` by default, `none`, or a list of `classes`, `caps`, `commute`, `cohorts`, `branches`, `deals`, `rewards`, `jails`, `fire`, `ageing`, `preservation`). |
 | `load_city`, `save_city` | Opens or writes a `.ocsave.json`. |
 | `city_summary` | Date, funds, population, zones and power. Under GlassBox rules it adds demand, resources (produced, delivered, unmet, pools), research, tax rates and stances. |
 | `simulate` | Runs forward by `days`, `months` and/or `years` (30 days by default, 50 years at most per call), then returns the summary. |
@@ -53,6 +53,9 @@ the rules sets, tech trees, policy files and model sizes.
 | `inspect_tile` | What is on a tile: structure, level, status, size and facing. Under GlassBox rules it adds the building, what it makes and needs, its satisfaction, and the map layers there. |
 | `neighbourhoods` | The land around each neighbourhood office: figures, and with `at` a new `name` or a `policy` for one neighbourhood. |
 | `events` | Events of the rules: the open question and its choices, `choose` to answer, `trigger` to make one happen (also the `external` ones, like a government falling), `on` to let them come up or not. |
+| `mechanics` | The mechanics the city plays with, each with whether it is on and whether the rules describe it; `set` (`all`, `none` or a list of ids) switches them. |
+| `rewards` | Rewards and business deals: each reward with whether it is earned, how far the city is and each condition (what it has, what it takes); the business deals signed (money a month, downside, where placed, months left to place it, paid so far). `build` (a reward or deal id) with `at` places the building of an earned reward or a signed deal; `end_deal` ends a deal, paying its penalty. Deals are offered by events (`events`, `choose`). |
+| `upkeep` | Jails (criminals held, cells, caught a tick, police strength), the mean fire risk, every worn utility with its condition and what refurbishing it costs, the water mains, and historic buildings. `historic` (`[w, l]`, `on`) marks a home, shop or works historic; `refurbish` (`[w, l]`) refurbishes a utility; `renew_mains: true` renews the mains. |
 | `news` | What needs the mayor now (`advice`, some with the tile where it is worst), what residents complain about (`complaints`: share of residents and approval points lost), and the city's news so far. |
 | `routes` | Bus, tram and metro routes drawn by hand (opt-in, see [PLAYING.md](PLAYING.md#drawing-the-routes-yourself)). `manual` hands the routes over or back; `add` (`bus`, `tram`, `metro`) makes a route, `route` names an existing one; `stops` appends stops by tile, `remove_stop` takes one off, `vehicles` and `circular` set how it runs, `fill` adds routes where there are none, `delete` removes it. The answer lists every route with its wait, riders and monthly cost. |
 | `mayor` | The mayor's approval rating (0 to 1), the points that make it up, where it is heading and how many months are left before a vote. Once voted out, `simulate` no longer advances and tools are refused until `stay` is `again` (a new term from 50%) or `for_life` (no more votes). `elections` switches the votes on or off. `terms` switches terms of office on (an election every four years, with `vote_forecast`, `promises` and `promise_offers` in the answer), and `promise` makes the promise at that index of the offers. `city_summary` carries `approval` and `voted_out` too. |
@@ -87,8 +90,11 @@ and `city_summary`. The summaries show what changed.
 `opencity-cli region-server` is a separate service. It is not part of MCP:
 it hosts a region whose towns are played by different people. See
 [PLAYING.md](PLAYING.md#playing-a-region-with-others). Its HTTP routes are
-`GET /region`, `POST /claim {slot, player}` (which returns a token) and
-`PUT /city {token, summary}`.
+`GET /region`, `POST /claim {slot, player}` (which returns a token),
+`PUT /city {token, summary}` and `POST /deal {token, action, …}` for deals
+between towns (`offer`, `accept`, `decline`, `cancel`, the seller's
+`report` of a month, `collect`; see [RULES.md](RULES.md#deals-with-the-neighbours)).
+Deals between towns are not an MCP tool: MCP keeps one city, not a region.
 
 ## Protocol
 

@@ -399,6 +399,70 @@ before version 0.2.90 open with them off and play as they always did.
 
 ![The City panel with demand by class, the classes and the people](society-panel.png)
 
+## Kinds of business, deals, rewards and upkeep
+
+Seven more mechanics (0.2.91), on in a new city and switched in **⚙
+Mechanics** like the others. Cities saved before 0.2.91 open with them off.
+See [RULES.md](RULES.md#business-deals-rewards-and-upkeep).
+
+![Kinds of industry and business: farms, dirty industry, manufacturing and high-tech; shops and offices](business-kinds.png)
+
+- **Kinds of industry and business.** Industrial land grows farms (big,
+  cheap land, little smoke), dirty industry (working-class jobs and
+  smoke), manufacturing and high-tech (clean, and only where people are
+  schooled and the air is clear); commercial land grows shops and
+  services, and offices for the middle classes and the well-off. Each kind
+  has its own demand bar in the City panel, its own taste in places (View
+  > Data layer > *Desirability: <kind>*) and its own workers. Build
+  schools and keep the air clean, and dirty works turn into manufacturing
+  and then into high-tech, a building at a time; the news tells you.
+  *Kinds of industry and business* in View > Data layer colours every
+  building by its kind. Freight holds back farms, dirty industry and
+  manufacturing; business links hold back offices.
+- **Deals with the neighbours** (in a region, 🤝 Deals in the City panel):
+  sell your spare power, water or rubbish collection to a neighbour, or buy
+  theirs, for a fee every month. The window shows what each side has to
+  spare and lacks, the crossings that join you (a power line, a **water
+  main** run to the edge, a road), and suggests a fair fee. A town nobody
+  plays answers at once and now and then offers you what it has to spare.
+  A seller that falls short pays a penalty and, after three months short,
+  loses the deal; cancelling costs two months of fees. Playing a region
+  with others, deals go through the region server.
+
+![Deals with the neighbours](business-deals.png)
+
+- **Rewards and business deals** (🏆 Rewards). The city earns buildings by
+  how it does: a founder's statue, a mayor's residence, a courthouse, a
+  botanical garden, a university charter, a convention centre (before
+  1800: a column, a villa, a triumphal arch, a forum, a cathedral, a guild
+  hall). The window shows how far you are and what is missing; the news
+  says when one is earned; **Build** places it. Events offer business
+  deals: a casino, a military base, a waste importer, a prison, a data
+  centre. Sign, place the building, and it pays every month while it
+  stands, with its downside next door. Ending it costs a penalty.
+
+![Rewards and deals](business-rewards.png)
+
+- **Jails.** Police stations hold the criminals they catch. When the cells
+  fill, the police lose their grip and crime rises: build another
+  station, earn the courthouse, or sign for a prison. City panel: *Jails,
+  fire and wear*.
+- **Fire risk.** Old, big and dirty buildings burn more easily, and fires
+  break out where the risk is. View > Data layer > *Fire risk*; fire
+  stations cut it.
+- **Ageing utilities.** Power plants, pumps and works wear and make less.
+  Their inspector shows the condition and **Refurbish**es them for a price;
+  worn water mains leak, and the City panel renews them.
+- **Historic preservation.** **Mark historic** in a home's, shop's or
+  works' inspector: it keeps its look and its class for good (it no longer
+  grows) and the land around it is worth more.
+- **Follow a resident.** **👤 Follow a resident** in a home's inspector:
+  someone who lives there, their class, age, schooling, health and
+  commute, where they work, shop or go to school, and their day by the
+  clock. Their way is drawn on the map. *Someone else here* picks another.
+
+![Following a resident](business-resident.png)
+
 ## Fields and mines (before 1800)
 
 Under the pre-industrial rules the land decides what fields and mines give.
