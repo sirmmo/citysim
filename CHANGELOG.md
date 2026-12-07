@@ -2,6 +2,16 @@
 
 Release notes in full are on the [releases page](https://github.com/sirmmo/citysim/releases).
 
+## 0.2.89: Streets
+- **Streets drawn in detail:** asphalt with wear, patches, cracks, manholes and drains; granite kerbs and paved footways that run up to the plots; lane lines at their real width that stop at junctions. Everything is painted by the game itself, no image files.
+- **Junctions look like junctions:** rounded kerbs at the corners, stop lines and zebra crossings at crossroads, a give-way line and a zebra on the stem of a quiet T, and **traffic lights** at busy junctions (much traffic, or a tram street or a highway meeting them). **Dead ends** open into a turning head.
+- **Every kind of road has its own look:** highways with hard shoulders, edge lines, lane dashes, guard rails and a barrier down the middle; tram streets with their rails set in the street, on across the junctions, and trees along them; railways on ballast with a buffer stop where the line ends; dirt roads with ruts and ragged grassy verges.
+- **Bridges** have a deck edge and railings (stone parapets in the past), and roads follow the ground over slopes and down the banks without the ground showing through.
+- **Street lamps** along streets, tram streets and highways, **lit at night**: a warm pool of light under each. A yellow **BUS** bay on the street at every bus stop.
+- **Streets follow the era:** Roman *basolato* (polygonal basalt slabs) between raised footways, with stepping stones across the street, in antiquity; cobbles with a gutter down the middle in the Middle Ages; cobbles and stone flags in the Renaissance; granite setts, flagstones and lanterns in the industrial age; asphalt today. A skin can choose its own with a `[roads]` table. See [SKINS.md](docs/SKINS.md#streets).
+- **View > Streets** chooses the detail, and is remembered: *Detailed*, *Simple* (no lamps, lights or trees, smaller textures, for slow computers and phones; small screens start with it) or *Classic* (OpenCity's own road pieces). Also `--roads full|simple|classic`, and `roads` under `[graphics]` in the settings file.
+- Lamps, traffic lights, trees and lanterns are CC0 Kenney models (City Kit Roads, Nature Kit, Fantasy Town Kit).
+
 ## 0.2.88: On Wavedash
 - **The browser version can be published on [Wavedash](https://wavedash.com):** it tells Wavedash when it has loaded (and does nothing anywhere else), and `tools/wavedash.sh` builds a self-contained upload and sends it as a new build. A hand-run Wavedash workflow does the same from GitHub Actions. See the README.
 
