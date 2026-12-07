@@ -92,10 +92,26 @@ pub struct AgeingDef {
     /// What renewing the mains costs per tile of pipe.
     #[serde(default)]
     pub renew: u32,
+    /// The condition at which the news and the advice first warn of a
+    /// worn utility (and again at half of it, and a quarter).
+    #[serde(default = "default_warn")]
+    pub warn: f32,
 }
 
 fn default_new() -> u32 {
     2000
+}
+
+fn default_warn() -> f32 {
+    0.75
+}
+
+impl AgeingDef {
+    /// The conditions at which the news warns: `warn`, then half way to
+    /// nothing, then a quarter of the way.
+    pub fn warnings(&self) -> [f32; 3] {
+        [self.warn, self.warn * 0.66, self.warn * 0.33]
+    }
 }
 
 /// Historic buildings (`[preservation]`).
@@ -139,8 +155,8 @@ impl Ruleset {
             if a.mains > 0.0 && self.resource(&a.mains_resource).is_none() {
                 return Err(format!("ageing: unknown mains resource {}", a.mains_resource));
             }
-            if !(0.0..=1.0).contains(&a.mains) || !(0.0..=1.0).contains(&a.leaks) {
-                return Err("ageing: mains numbers out of range".into());
+            if !(0.0..=1.0).contains(&a.mains) || !(0.0..=1.0).contains(&a.leaks) || !(0.0..=1.0).contains(&a.warn) {
+                return Err("ageing: mains or warn numbers out of range".into());
             }
         }
         if let Some(p) = &self.preservation {
@@ -182,6 +198,10 @@ pub struct Civic {
     /// Maps of these mechanics (fire risk, wear), by id.
     #[serde(skip)]
     pub maps: BTreeMap<String, Vec<f32>>,
+    /// Utilities that wore past a warning this tick: the unit's key (or
+    /// [`Civic::MAINS`]) and the condition passed, for the news.
+    #[serde(skip)]
+    pub worn: Vec<(u32, f32)>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -189,6 +209,9 @@ fn is_zero(v: &f32) -> bool {
 }
 
 impl Civic {
+    /// The key of the water mains in [`Civic::worn`].
+    pub const MAINS: u32 = u32::MAX;
+
     pub fn is_default(&self) -> bool {
         self.held == 0.0 && self.mains.is_none()
     }
@@ -290,15 +313,29 @@ impl GlassBox {
             self.civic.cells = cells;
             self.civic.caught = caught;
         }
+        self.civic.worn.clear();
         if let (true, Some(a)) = (on.ageing, rules.ageing.as_ref()) {
+            let warnings = a.warnings();
+            let passed = |before: f32, after: f32| warnings.iter().copied().find(|&t| before > t && after <= t);
             for (p, u, _) in units {
                 let Some(w) = a.wear.get(&rules.units[*u].id) else { continue };
-                if let Some(st) = self.units.get_mut(&(p.1 * width + p.0)) {
-                    st.condition = Some((st.condition.unwrap_or(1.0) - w * per_year).max(0.0));
+                let key = p.1 * width + p.0;
+                if let Some(st) = self.units.get_mut(&key) {
+                    let before = st.condition.unwrap_or(1.0);
+                    let after = (before - w * per_year).max(0.0);
+                    st.condition = Some(after);
+                    if let Some(t) = passed(before, after) {
+                        self.civic.worn.push((key, t));
+                    }
                 }
             }
             if a.mains > 0.0 {
-                self.civic.mains = Some((self.civic.mains.unwrap_or(1.0) - a.mains * per_year).max(0.0));
+                let before = self.civic.mains.unwrap_or(1.0);
+                let after = (before - a.mains * per_year).max(0.0);
+                self.civic.mains = Some(after);
+                if let Some(t) = passed(before, after) {
+                    self.civic.worn.push((Civic::MAINS, t));
+                }
             }
         }
     }
@@ -390,6 +427,20 @@ impl GlassBox {
 
 // ------------------------------------------------------------------ actions
 
+/// A worn utility, for the advice, the City panel and MCP.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WornUtility {
+    /// Its origin tile.
+    pub at: (u32, u32),
+    pub name: String,
+    /// 1 new, 0 worn right out.
+    pub condition: f32,
+    /// What refurbishing it costs now.
+    pub cost: u32,
+    /// What it makes, against new.
+    pub output: f32,
+}
+
 impl crate::City {
     fn civic_rules(&self) -> Option<(std::sync::Arc<Ruleset>, crate::society::Mechanics)> {
         let gb = self.glassbox.as_ref()?;
@@ -424,6 +475,58 @@ impl crate::City {
             gb.refresh_civic(&rules, &self.layer);
         }
         Ok(cost)
+    }
+
+    /// The worn utilities (ageing): each one under `below` condition, worst
+    /// first, with what refurbishing it costs.
+    pub fn worn_utilities(&self, below: f32) -> Vec<WornUtility> {
+        let Some((rules, on)) = self.civic_rules() else { return Vec::new() };
+        let Some(a) = rules.ageing.as_ref().filter(|_| on.ageing) else { return Vec::new() };
+        let mut v: Vec<WornUtility> = self
+            .layer
+            .structures()
+            .filter_map(|(p, s)| {
+                let def = &rules.units[s.unit? as usize];
+                a.wear.contains_key(&def.id).then_some(())?;
+                let (cost, condition) = self.refurbish_cost(p.0, p.1)?;
+                (condition < below).then(|| WornUtility { at: p, name: def.name.clone(), condition, cost, output: 1.0 - a.loss * (1.0 - condition) })
+            })
+            .collect();
+        v.sort_by(|x, y| x.condition.total_cmp(&y.condition));
+        v
+    }
+
+    /// News of the utilities that wore past a warning this tick.
+    pub(crate) fn wear_news(&mut self) {
+        let Some(gb) = self.glassbox.as_ref() else { return };
+        if gb.civic.worn.is_empty() {
+            return;
+        }
+        let width = self.width();
+        for (key, t) in gb.civic.worn.clone() {
+            let text = if key == Civic::MAINS {
+                let Some((cost, c)) = self.mains_cost() else { continue };
+                let leaks = self.glassbox.as_ref().and_then(|g| g.rules()).and_then(|r| r.ageing.as_ref()).map_or(0.0, |a| a.leaks * (1.0 - c));
+                format!(
+                    "The water mains are worn to {:.0}%: they leak {:.0}% of the water. Renew them for ${cost} (News and advice, or the City panel).",
+                    t * 100.0,
+                    leaks * 100.0
+                )
+            } else {
+                let at = (key % width, key / width);
+                let Some(u) = self.worn_utilities(1.01).into_iter().find(|u| u.at == at) else { continue };
+                format!(
+                    "The {} at {}, {} is worn to {:.0}%: it makes {:.0}% less. Refurbish it for ${} (News and advice, or its inspector).",
+                    u.name.to_lowercase(),
+                    at.0,
+                    at.1,
+                    t * 100.0,
+                    (1.0 - u.output) * 100.0,
+                    u.cost
+                )
+            };
+            self.messages.push(text);
+        }
     }
 
     /// What refurbishing the utility at a tile would cost, and its condition.

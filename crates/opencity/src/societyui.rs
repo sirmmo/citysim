@@ -31,7 +31,7 @@ pub fn describe(name: &str) -> &'static str {
         "rewards" => "Buildings the city earns by how it does (a statue, a residence, a courthouse, a university), and business deals offered by events: money every month for something nobody wants next door.",
         "jails" => "Police stations hold the criminals they catch; full jails make the police less effective. A courthouse or a prison adds cells.",
         "fire" => "Every building runs its own risk of fire, by its age, its size, its kind and the fire coverage it has: fires start where the risk is.",
-        "ageing" => "Power plants, pumps and works wear and make less; refurbish or replace them. The water mains wear too, and leak.",
+        "ageing" => "Power plants, pumps and works wear and make less; refurbish or replace them (the news warns at 75%). The water mains wear too, and leak. Off in a new city: tick it for the upkeep.",
         "preservation" => "Mark a building historic: it is never redeveloped, and the land around it is worth more.",
         _ => "",
     }

@@ -1,7 +1,7 @@
 //! The news window: what needs the mayor now, and what was said before.
 
 use egui_macroquad::egui::{self, Color32, RichText};
-use opencity_core::City;
+use opencity_core::{mayor::AdviceAction, City};
 
 use crate::ui_egui::Command;
 
@@ -20,6 +20,19 @@ pub fn window(ctx: &egui::Context, open: &mut bool, city: &City, out: &mut Vec<C
                     }
                 }
                 ui.label(format!("• {}", a.text));
+                match a.action {
+                    Some(AdviceAction::Refurbish { at, cost }) => {
+                        if ui.small_button(format!("Refurbish (${cost})")).on_hover_text("As good as new").clicked() {
+                            out.push(Command::Refurbish(at));
+                        }
+                    }
+                    Some(AdviceAction::RenewMains { cost }) => {
+                        if ui.small_button(format!("Renew (${cost})")).on_hover_text("No more leaks").clicked() {
+                            out.push(Command::RenewMains);
+                        }
+                    }
+                    None => {}
+                }
             });
         }
         ui.separator();

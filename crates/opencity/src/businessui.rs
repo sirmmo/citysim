@@ -100,15 +100,37 @@ pub fn upkeep(ui: &mut egui::Ui, city: &City, gb: &GlassBox, rules: &Ruleset, ou
             ui.end_row();
         }
         if on.ageing && rules.ageing.is_some() {
-            let worst = gb.units.values().filter_map(|u| u.condition).fold(1.0f32, f32::min);
-            ui.label("Worst utility")
-                .on_hover_text("The most worn power plant, pump or works (View > Data layer > Wear of utilities); refurbish it from its inspector");
-            ui.label(RichText::new(format!("{:.0}%", worst * 100.0)).monospace().color(if worst < 0.6 { WARN } else { Color32::LIGHT_GRAY }));
-            ui.end_row();
+            let warn = rules.ageing.as_ref().map_or(0.75, |a| a.warn);
+            let worn = city.worn_utilities(0.95);
+            if worn.is_empty() {
+                ui.label("Utilities").on_hover_text("Power plants, pumps and works wear and make less (View > Data layer > Wear of utilities)");
+                ui.label(RichText::new("as new").monospace().color(Color32::LIGHT_GRAY));
+                ui.end_row();
+            }
+            // Each worn plant, pump or works, worst first, with its button.
+            for u in worn.iter().take(6) {
+                ui.label(&u.name).on_hover_text("Worn: it makes less. Refurbish it, or pull it down and build a new one");
+                ui.horizontal(|ui| {
+                    let text = format!("{:.0}% · makes {:.0}%", u.condition * 100.0, u.output * 100.0);
+                    ui.label(RichText::new(text).monospace().color(if u.condition <= warn { WARN } else { Color32::LIGHT_GRAY }));
+                    if ui.small_button("Show").clicked() {
+                        out.push(Command::Inspect(u.at));
+                    }
+                    if ui.small_button(format!("Refurbish ({})", money(u.cost as i64))).clicked() {
+                        out.push(Command::Refurbish(u.at));
+                    }
+                });
+                ui.end_row();
+            }
+            if worn.len() > 6 {
+                ui.label("");
+                ui.label(RichText::new(format!("and {} more", worn.len() - 6)).small().color(Color32::GRAY));
+                ui.end_row();
+            }
             if let Some((cost, c)) = city.mains_cost() {
                 ui.label("Water mains").on_hover_text("Worn mains leak: less water reaches the buildings");
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{:.0}%", c * 100.0)).monospace().color(if c < 0.6 { WARN } else { Color32::LIGHT_GRAY }));
+                    ui.label(RichText::new(format!("{:.0}%", c * 100.0)).monospace().color(if c <= warn { WARN } else { Color32::LIGHT_GRAY }));
                     if c < 0.9 && ui.small_button(format!("Renew ({})", money(cost as i64))).clicked() {
                         out.push(Command::RenewMains);
                     }

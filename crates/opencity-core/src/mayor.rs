@@ -52,6 +52,17 @@ pub struct Advice {
     pub text: String,
     /// A place to look, when there is one.
     pub at: Option<(u32, u32)>,
+    /// What can be done about it at once, when there is something.
+    pub action: Option<AdviceAction>,
+}
+
+/// What a piece of advice offers to do at once (a button by it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AdviceAction {
+    /// Refurbish the worn utility at a tile, for so much.
+    Refurbish { at: (u32, u32), cost: u32 },
+    /// Renew the water mains, for so much.
+    RenewMains { cost: u32 },
 }
 
 pub(crate) fn buildings(n: u32) -> String {
@@ -286,7 +297,7 @@ impl City {
     /// What the mayor should look at now, most pressing first.
     pub fn advice(&self) -> Vec<Advice> {
         let mut v = Vec::new();
-        let mut say = |text: String, at: Option<(u32, u32)>| v.push(Advice { text, at });
+        let mut say = |text: String, at: Option<(u32, u32)>| v.push(Advice { text, at, action: None });
         if self.ousted() {
             say("You have been voted out of office.".into(), None);
         } else if let Some(left) = self.months_to_vote() {
@@ -327,14 +338,46 @@ impl City {
             if on.jails && gb.civic.cells > 0.0 && gb.civic.held > gb.civic.cells * 0.9 {
                 say("The jails are full: the police lose their grip. Build a police station, or a courthouse.".into(), None);
             }
-            if on.ageing {
-                let width = self.width();
-                let worst = gb.units.iter().filter_map(|(k, u)| Some((*k, u.condition?))).filter(|(_, c)| *c < 0.5).min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((k, c)) = worst {
-                    say(format!("A utility is worn ({:.0}%) and makes less: refurbish or replace it.", c * 100.0), Some((k % width, k / width)));
-                }
+        }
+        // Worn utilities (ageing), from the first warning on: what each
+        // makes, and a button to refurbish it.
+        let mut worn = Vec::new();
+        if let Some(a) = self.rules().and_then(|r| r.ageing.clone()).filter(|_| self.glassbox.as_ref().zip(self.rules()).is_some_and(|(g, r)| g.on(r).ageing)) {
+            let list = self.worn_utilities(a.warn + 1e-4);
+            for u in list.iter().take(3) {
+                worn.push(Advice {
+                    text: format!(
+                        "The {} is worn to {:.0}% and makes {:.0}% less: refurbish it for ${}, or replace it.",
+                        u.name.to_lowercase(),
+                        u.condition * 100.0,
+                        (1.0 - u.output) * 100.0,
+                        u.cost
+                    ),
+                    at: Some(u.at),
+                    action: Some(AdviceAction::Refurbish { at: u.at, cost: u.cost }),
+                });
+            }
+            if list.len() > 3 {
+                worn.push(Advice {
+                    text: format!("{} more utilities are worn (View > Data layer > Wear of utilities).", list.len() - 3),
+                    at: None,
+                    action: None,
+                });
+            }
+            if let Some((cost, c)) = self.mains_cost().filter(|(_, c)| *c <= a.warn) {
+                worn.push(Advice {
+                    text: format!(
+                        "The water mains are worn to {:.0}% and leak {:.0}% of the water: renew them for ${cost}.",
+                        c * 100.0,
+                        a.leaks * (1.0 - c) * 100.0
+                    ),
+                    at: None,
+                    action: Some(AdviceAction::RenewMains { cost }),
+                });
             }
         }
+        v.extend(worn);
+        let mut say = |text: String, at: Option<(u32, u32)>| v.push(Advice { text, at, action: None });
         if self.fund < 0 {
             say("The city is in debt: nothing can be built. Raise taxes, cut funding or take a loan (Budget).".into(), None);
         }

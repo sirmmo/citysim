@@ -864,6 +864,8 @@ impl City {
                 }
             }
         }
+        // Utilities worn past a warning (ageing).
+        self.wear_news();
         let gb = self.glassbox.take().unwrap();
         if let Some(pop) = gb.rules().and_then(|r| r.population.as_deref().and_then(|p| r.resource(p))) {
             self.population = gb.local_total(pop) as u32;
