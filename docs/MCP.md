@@ -44,7 +44,7 @@ the rules sets, tech trees, policy files and model sizes.
 
 | Tool | What it does |
 |---|---|
-| `new_city` | Generates a new map, replacing the open city. Arguments: `width`, `length`, `seed`, `relief`, `water`, `shape`, `trees`; `flat` for an empty flat map; `rules` (`glassbox`, `pre-industrial`, or none for classic OpenCity); `demo` for the demo town. |
+| `new_city` | Generates a new map, replacing the open city. Arguments: `width`, `length`, `seed`, `relief`, `water`, `shape`, `trees`; `flat` for an empty flat map; `rules` (`glassbox`, `pre-industrial`, or none for classic OpenCity); `demo` for the demo town; `mechanics` (`all` by default, `none`, or `classes,caps,commute,cohorts`). |
 | `load_city`, `save_city` | Opens or writes a `.ocsave.json`. |
 | `city_summary` | Date, funds, population, zones and power. Under GlassBox rules it adds demand, resources (produced, delivered, unmet, pools), research, tax rates and stances. |
 | `simulate` | Runs forward by `days`, `months` and/or `years` (30 days by default, 50 years at most per call), then returns the summary. |

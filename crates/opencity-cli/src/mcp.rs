@@ -126,6 +126,12 @@ impl Server {
                     new_city_from(&params, false, fp)?
                 };
                 attach_rules(&mut city, rules, self.data_dir.as_deref())?;
+                // A new city plays with every mechanic its rules describe, unless told otherwise.
+                let mechanics =
+                    opencity_core::society::Mechanics::parse(a.get("mechanics").and_then(Value::as_str).unwrap_or("all")).map_err(|e| anyhow!(e))?;
+                if let Some(gb) = city.glassbox.as_mut() {
+                    gb.set_mechanics(mechanics);
+                }
                 if demo {
                     opencity_core::scenario::demo_town(&mut city);
                 }
@@ -661,6 +667,7 @@ fn tools() -> Value {
             "rules": { "type": "string", "description": "GlassBox rules id: \"glassbox\" (modern) or \"pre-industrial\"; omit for classic OpenCity rules" },
             "flat": { "type": "boolean", "description": "A flat, empty map with no water or trees (relief, water, shape and trees are ignored)" },
             "demo": { "type": "boolean", "description": "Lay out the demo town (roads, zones, power, services)" },
+            "mechanics": { "type": "string", "default": "all", "description": "GlassBox mechanics to play with: all, none, or a list of classes, caps, commute, cohorts" },
             "scenario": { "type": "string", "description": "Start a scenario instead (first-town, rail-baron, bologna-1600…): its map, rules and goals" }
         }), &[]),
         tool("load_city", "Open a saved city (.ocsave.json).", json!({ "path": path }), &["path"]),

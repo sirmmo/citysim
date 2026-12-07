@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use opencity_assets::{find_data_dir, Catalog};
-use opencity_core::{save, scenario, City, Footprints, StructureCode, Terrain};
+use opencity_core::{save, scenario, society::Mechanics, City, Footprints, StructureCode, Terrain};
 use opencity_mapgen::{MapParams, Relief, Shape, TreeDensity, Water};
 
 #[derive(Parser)]
@@ -35,6 +35,10 @@ enum Command {
         /// GlassBox game rules (e.g. "glassbox"); default: classic OpenCity rules.
         #[arg(long)]
         game_rules: Option<String>,
+        /// Mechanics to play with (GlassBox rules): `all` (the default for
+        /// a new city), `none`, or a list of classes, caps, commute, cohorts.
+        #[arg(long, value_parser = parse_mechanics, default_value = "all")]
+        mechanics: Mechanics,
         #[arg(short, long)]
         out: PathBuf,
     },
@@ -78,6 +82,15 @@ enum Command {
         /// Make an event happen before the run, by its id (repeatable).
         #[arg(long = "event", value_name = "ID")]
         trigger: Vec<String>,
+        /// Mechanics to play with (GlassBox rules): `all`, `none`, or a list
+        /// of classes, caps, commute, cohorts. Default: all for a new city,
+        /// as saved for a loaded one.
+        #[arg(long, value_parser = parse_mechanics)]
+        mechanics: Option<Mechanics>,
+        /// Build with a tool before the run: `TOOL@W,L` or `TOOL@W,L,W2,L2`
+        /// (repeatable; tool ids as in the game, e.g. school, park, road).
+        #[arg(long = "place", value_name = "TOOL@W,L")]
+        place: Vec<String>,
     },
     /// Print a summary of a saved city.
     Info { file: PathBuf },
@@ -278,6 +291,50 @@ impl MapArgs {
     }
 }
 
+fn parse_mechanics(text: &str) -> Result<Mechanics, String> {
+    Mechanics::parse(text)
+}
+
+/// One line on the society mechanics in play, for the yearly report.
+fn society_line(city: &City) -> Option<String> {
+    let gb = city.glassbox.as_ref()?;
+    let rules = gb.rules()?;
+    let on = gb.on(rules);
+    if on.is_off() {
+        return None;
+    }
+    let s = &gb.society.stats;
+    let mut parts = Vec::new();
+    if on.classes {
+        let res: Vec<String> = rules.classes.iter().zip(&s.residents).map(|(c, r)| format!("{} {r:.0}", c.id)).collect();
+        let jobs: Vec<String> = s.jobs.iter().map(|j| format!("{j:.0}")).collect();
+        parts.push(format!("residents {} jobs {}", res.join("/"), jobs.join("/")));
+    }
+    if on.caps {
+        let capped: Vec<String> = rules
+            .zones
+            .iter()
+            .enumerate()
+            .filter_map(|(z, zone)| {
+                let st = gb.society.caps.get(z)?.iter().filter(|c| c.cap.is_some()).min_by(|a, b| a.factor.total_cmp(&b.factor))?;
+                Some(format!("{} {:.0}/{:.0}{}", &zone.id[..1], st.size, st.limit, if st.factor < 1.0 { "*" } else { "" }))
+            })
+            .collect();
+        parts.push(format!("caps {}", capped.join(" ")));
+    }
+    if on.commute {
+        let walk = s.modes[7] * 100.0;
+        parts.push(format!("commute {:.1}min walk {walk:.0}%", s.commute));
+    }
+    if on.cohorts {
+        parts.push(format!(
+            "ages {:.0}/{:.0}/{:.0} school {:.0}/{:.0} health {:.0} life {:.0}",
+            s.cohorts[0], s.cohorts[1], s.cohorts[2], s.schooling[0], s.schooling[1], s.health, s.life
+        ));
+    }
+    Some(format!("      {}", parts.join(" | ")))
+}
+
 fn footprints(data_dir: Option<&Path>) -> Footprints {
     match find_data_dir(data_dir).and_then(|d| Catalog::load(&d)) {
         Ok(c) => c.footprints(),
@@ -357,17 +414,36 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let fp = || footprints(cli.data_dir.as_deref());
     match &cli.command {
-        Command::New { map, demo, game_rules, out } => {
+        Command::New { map, demo, game_rules, mechanics, out } => {
             // Rules first: the demo town lays out what they allow (waterworks, trams).
             let mut city = new_city(map, false, fp())?;
             attach_rules(&mut city, game_rules.as_deref(), cli.data_dir.as_deref())?;
+            if let Some(gb) = city.glassbox.as_mut() {
+                gb.set_mechanics(*mechanics);
+            }
             if *demo {
                 scenario::demo_town(&mut city);
             }
             print_summary(&city);
             save_city(&city, out)?;
         }
-        Command::Simulate { load, map, demo, game_rules, years, save, metrics, sensors, sensor_csv, no_tides, elections, events, trigger } => {
+        Command::Simulate {
+            load,
+            map,
+            demo,
+            game_rules,
+            years,
+            save,
+            metrics,
+            sensors,
+            sensor_csv,
+            no_tides,
+            elections,
+            events,
+            trigger,
+            mechanics,
+            place,
+        } => {
             let mut city = match load {
                 Some(p) => load_city(p, fp())?,
                 None => new_city(map, false, fp())?,
@@ -378,8 +454,29 @@ fn main() -> Result<()> {
             if *demo && load.is_none() {
                 scenario::demo_town(&mut city);
             }
+            // A new city plays with every mechanic; a loaded one as saved.
+            if let Some(gb) = city.glassbox.as_mut() {
+                match mechanics {
+                    Some(m) => gb.set_mechanics(*m),
+                    None if load.is_none() => gb.set_mechanics(Mechanics::ALL),
+                    None => {}
+                }
+            }
             if *no_tides {
                 city.tides = false;
+            }
+            for spec in place {
+                let (tool, at) = spec.split_once('@').with_context(|| format!("--place {spec}: expected TOOL@W,L"))?;
+                let tool = opencity_core::Tool::ALL.into_iter().find(|t| t.id() == tool).with_context(|| format!("--place {spec}: unknown tool {tool}"))?;
+                let n: Vec<u32> = at.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().with_context(|| format!("--place {spec}: bad tile"))?;
+                let (a, b) = match n[..] {
+                    [w, l] => ((w, l), (w, l)),
+                    [w, l, w2, l2] => ((w, l), (w2, l2)),
+                    _ => anyhow::bail!("--place {spec}: expected W,L or W,L,W2,L2"),
+                };
+                if let Err(e) = city.apply_tool(tool, a, b) {
+                    eprintln!("--place {spec}: {e:?}");
+                }
             }
             for spec in sensors {
                 let (name, at) = match spec.rsplit_once('@') {
@@ -414,10 +511,18 @@ fn main() -> Result<()> {
                         "{:>5} {:>9} {:>7} {:>6} {:>6} {:>6} {:>6}/{:<6}",
                         city.date.year, city.fund, city.population, v.residential, v.commercial, v.industrial, v.power, v.power_capacity
                     );
+                    if let Some(line) = society_line(&city) {
+                        println!("{line}");
+                    }
                 }
             }
             city.mayor.elections = votes;
             println!("approval {:.0}%", city.mayor.approval * 100.0);
+            if opencity_core::society::profile::on() {
+                for (part, secs) in opencity_core::society::profile::report() {
+                    eprintln!("profile {part:>14} {secs:>8.2}s");
+                }
+            }
             if let Some(p) = save {
                 save_city(&city, p)?;
             }
