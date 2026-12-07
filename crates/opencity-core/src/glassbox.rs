@@ -57,6 +57,27 @@ pub struct UnitState {
     /// Its outlets this tick: (resource, made, sent).
     #[serde(skip)]
     pub outlets: Vec<(usize, f32, f32)>,
+    /// Its wealth class (cities playing with classes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<u8>,
+    /// Checks in a row a richer (positive) or poorer (negative) class
+    /// wanted its place more.
+    #[serde(default, skip_serializing_if = "is_zero_i8")]
+    pub drift: i8,
+    /// Average commute of its people (a home) or its staff, in minutes.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub commute: f32,
+    /// Its people's ages, schooling and health (homes, with `[cohorts]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folk: Option<crate::society::Folk>,
+}
+
+fn is_zero_i8(v: &i8) -> bool {
+    *v == 0
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// A plot whose building was abandoned rests before developing again:
@@ -415,6 +436,10 @@ pub struct GlassBox {
     /// that much of what the rules write. None: an average day.
     #[serde(skip)]
     pub sky: Option<[f32; 2]>,
+    /// Ticks in a year at the city's pace, set by the city before each
+    /// tick (the people age by it); None: `[cohorts] year`.
+    #[serde(skip)]
+    pub ticks_a_year: Option<f32>,
     /// Probes left on the map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensors: Vec<Sensor>,
@@ -426,6 +451,13 @@ pub struct GlassBox {
     pub readings: Vec<Vec<(String, f32)>>,
     #[serde(skip)]
     sensor_routes: SensorRoutes,
+    /// The mechanics the city plays with (classes, caps, commute, cohorts):
+    /// off in saves made before them.
+    #[serde(default, skip_serializing_if = "crate::society::Mechanics::is_off")]
+    pub mechanics: crate::society::Mechanics,
+    /// Their state (see [`crate::society`]).
+    #[serde(default, skip_serializing_if = "crate::society::Society::is_empty")]
+    pub society: crate::society::Society,
 }
 
 const NO_COMPONENT: u32 = u32::MAX;
@@ -530,6 +562,7 @@ impl GlassBox {
             administration_unpaid: false,
             hour: None,
             sky: None,
+            ticks_a_year: None,
             ground_read: false,
             transit: Default::default(),
             approval: None,
@@ -541,6 +574,8 @@ impl GlassBox {
             last_trips: Vec::new(),
             readings: Vec::new(),
             sensor_routes: SensorRoutes::default(),
+            mechanics: Default::default(),
+            society: Default::default(),
         }
     }
 
@@ -558,6 +593,8 @@ impl GlassBox {
         self.pools.resize(rules.resources.len(), 0.0);
         self.rules = Some(rules);
         self.grid_cache = None;
+        self.society.maps.clear();
+        self.society.desire.clear();
         old
     }
 
@@ -1273,6 +1310,13 @@ impl GlassBox {
     }
 
     pub fn tick(&mut self, layer: &mut BuildingLayer, terrain: &Terrain, footprints: &Footprints, fund: &mut i64, rng: &mut impl Rng) -> Vec<Trip> {
+        let t = crate::society::profile::start();
+        let trips = self.tick_inner(layer, terrain, footprints, fund, rng);
+        crate::society::profile::add("tick", t);
+        trips
+    }
+
+    fn tick_inner(&mut self, layer: &mut BuildingLayer, terrain: &Terrain, footprints: &Footprints, fund: &mut i64, rng: &mut impl Rng) -> Vec<Trip> {
         let Some(rules) = self.rules.clone() else { return Vec::new() };
         self.events.clear();
         self.afflictions_tick(&rules, layer, terrain, footprints, rng);
@@ -1302,19 +1346,28 @@ impl GlassBox {
             s.received = vec![0.0; nres];
             s.outlets.clear();
         }
+        // Wealth classes, commutes and the people's health (when played).
+        let t0 = crate::society::profile::start();
+        let mut tw = self.society_begin(&rules, layer, terrain, &units);
+        crate::society::profile::add("society begin", t0);
         // Policy stances change what units need (less parking in walkable centres).
         let need_factor = self.need_factors(&rules);
         // What each unit needs this tick: its own needs, plus what its trips
         // of the last tick asked of other networks (resource `uses`).
         let need: Vec<Vec<f32>> = units
             .iter()
-            .map(|(p, u, _)| {
+            .enumerate()
+            .map(|(i, (p, u, _))| {
                 let mut n = vec![0.0; nres];
                 // Funding scales what a service costs (its city resources).
                 let fund = self.funding_of(&rules.units[*u].id);
                 for (r, v) in &rules.units[*u].needs {
                     let ri = rules.resource(r).unwrap();
                     n[ri] += if rules.resources[ri].transport == Transport::City { v * fund } else { *v * need_factor[ri] };
+                }
+                // Its class needs more or less of some.
+                if let Some(c) = tw.class_of[i] {
+                    n.iter_mut().zip(&tw.needs[c as usize]).for_each(|(x, f)| *x *= f);
                 }
                 let st = self.units.get_mut(&idx(p.0, p.1)).unwrap();
                 for (ri, e) in st.extra.iter_mut().enumerate() {
@@ -1369,7 +1422,16 @@ impl GlassBox {
         let land: Vec<Option<(usize, &crate::rules::YieldDef)>> =
             rules.units.iter().map(|u| u.yields.as_ref().and_then(|y| Some((rules.layer(&y.layer)?, y)))).collect();
         let kind_share = self.kind_shares(&rules);
-        for (p, u, _) in &units {
+        // A building with a class pays its class's tax rates.
+        let class_tax: Vec<Option<BTreeMap<String, f32>>> = units
+            .iter()
+            .enumerate()
+            .map(|(i, (_, u, _))| {
+                let c = tw.class_of[i]? as usize;
+                Some(rules.units[*u].produce.keys().map(|r| (r.clone(), self.class_tax_factor(&rules, unit_zone[*u], r, c))).collect())
+            })
+            .collect();
+        for (i, (p, u, _)) in units.iter().enumerate() {
             let def = &rules.units[*u];
             let st = self.units.get_mut(&idx(p.0, p.1)).unwrap();
             let ground = land[*u].map_or(1.0, |(li, y)| y.factor(self.layers[li][idx(p.0, p.1) as usize]));
@@ -1380,10 +1442,18 @@ impl GlassBox {
             for (r, amount) in &def.produce {
                 let ri = rules.resource(r).unwrap();
                 let local = local_policy(&rules, &self.district_policy, idx(p.0, p.1)).and_then(|pol| pol.bonus.get(r)).copied().unwrap_or(0.0);
-                let up =
-                    (1.0 + boost[ri] + local + if rules.root(ri) != ri { boost[rules.root(ri)] } else { 0.0 }) * unit_tax[*u].get(r).copied().unwrap_or(1.0);
-                let made = amount * eff * up;
+                // A class pays its own tax rates.
+                let tax = match &class_tax[i] {
+                    Some(t) => t.get(r).copied().unwrap_or(1.0),
+                    None => unit_tax[*u].get(r).copied().unwrap_or(1.0),
+                };
+                let up = (1.0 + boost[ri] + local + if rules.root(ri) != ri { boost[rules.root(ri)] } else { 0.0 }) * tax;
+                let made = if tw.on.is_off() { amount * eff * up } else { amount * eff * up * tw.made(i, ri, rules.root(ri)) };
                 add(&mut bal.produced, ri, rules.root(ri), made);
+                if tw.on.classes {
+                    let row = tw.row(i);
+                    add(&mut tw.produced[row], ri, rules.root(ri), made);
+                }
                 for (k, f) in split(&rules, &kind_share, ri) {
                     if k != ri {
                         bal.produced[k] += made * f;
@@ -1520,6 +1590,7 @@ impl GlassBox {
             }
         }
 
+        let t_agents = crate::society::profile::start();
         // 3. Agents. A need for a kind takes only that kind; a need for the
         // resource is a slot filled by any kind, from the nearest senders.
         // Trips are measured in street tiles: slower roads make them longer,
@@ -1696,15 +1767,26 @@ impl GlassBox {
             const ROAD: usize = 0;
             const HIGHWAY: usize = 1;
             const LINE: usize = 2;
+            // Commutes (`[commute]`): getting the car out and parking it
+            // takes time, and people walk when that is quicker.
+            const WALK: usize = crate::society::WALK;
+            let commuting = tw.commute == Some(root);
+            let (walk, park) = if commuting { (tw.walk, tw.park) } else { (0.0, 0.0) };
             let trip_length = |s: usize, i: usize, dist: u32, ride: bool| -> (f32, usize) {
                 let (Some(a), Some(b)) = (acc[s], acc[i]) else { return (f32::INFINITY, ROAD) };
                 // By road, only within one street network, slowed by traffic.
                 let mut best = if a.1 == b.1 { (dist as f32 / a.2.min(b.2).min(top) * delay(a.5, b.5), ROAD) } else { (f32::INFINITY, ROAD) };
+                if park > 0.0 {
+                    best.0 += park;
+                }
                 if highway && a.3 && b.3 && a.1 == b.1 {
-                    let t = HIGHWAY_RAMP as f32 + dist as f32 / RoadKind::Highway.speed().min(top);
+                    let t = HIGHWAY_RAMP as f32 + dist as f32 / RoadKind::Highway.speed().min(top) + park;
                     if t < best.0 {
                         best = (t, HIGHWAY);
                     }
+                }
+                if walk > 0.0 && a.1 == b.1 && dist as f32 / walk < best.0 {
+                    best = (dist as f32 / walk, WALK);
                 }
                 for (k, (net_lines, speed)) in lines.iter().enumerate().filter(|_| ride) {
                     if let (true, Some((sa, wa)), Some((sb, wb))) = (carried[k], a.4[k], b.4[k]) {
@@ -1745,16 +1827,37 @@ impl GlassBox {
                 })
                 .collect();
             let mut left: Vec<f32> = (0..fam.len()).map(|j| stock.iter().map(|s| s[j]).sum()).collect();
+            // The same by class, for jobs that hire by class: a job whose
+            // class has nobody left to send stops looking at once.
+            let nkeys = if tw.on.classes && tw.matched.get(root).copied().unwrap_or(false) { tw.nclass + 1 } else { 1 };
+            let mut left_k: Vec<Vec<f32>> = vec![vec![0.0; fam.len()]; nkeys];
+            if nkeys > 1 {
+                for (i, st) in stock.iter().enumerate() {
+                    let k = tw.sender_key(i, root) as usize;
+                    left_k[k].iter_mut().zip(st).for_each(|(l, x)| *l += x);
+                }
+            }
             // Senders bucketed by (component, cell), with what each bucket has left.
-            let mut buckets: HashMap<(u32, u32, u32), Bucket> = HashMap::new();
+            let mut buckets: HashMap<(u32, u32, u32, u8), Bucket> = HashMap::new();
             for (i, (p, _, _)) in units.iter().enumerate() {
                 if stock[i].iter().all(|&x| x <= 0.0) {
                     continue;
                 }
                 if let Some((c, ..)) = acc[i] {
-                    let b = buckets.entry((c, p.0 / BUCKET, p.1 / BUCKET)).or_insert_with(|| Bucket { senders: Vec::new(), left: vec![0.0; fam.len()] });
+                    // Jobs that hire by class find their people in buckets of their class.
+                    let k = tw.sender_key(i, root);
+                    let b = buckets.entry((c, p.0 / BUCKET, p.1 / BUCKET, k)).or_insert_with(|| Bucket { senders: Vec::new(), left: vec![0.0; fam.len()] });
                     b.senders.push(i);
                     b.left.iter_mut().zip(&stock[i]).for_each(|(l, x)| *l += x);
+                }
+            }
+            // Which cells hold senders, by bucket key: a quick look before
+            // the bucket map (jobs hiring by class look far and often).
+            let ch = length.div_ceil(BUCKET);
+            let mut occupied = vec![vec![false; (cw * ch) as usize]; nkeys.max(1)];
+            for &(_, x, z, k) in buckets.keys() {
+                if let Some(o) = occupied.get_mut(k as usize).and_then(|v| v.get_mut((z * cw + x) as usize)) {
+                    *o = true;
                 }
             }
             let mut receivers: Vec<usize> = (0..units.len()).filter(|&i| fam.iter().any(|&k| need[i][k] > 0.0)).collect();
@@ -1764,9 +1867,11 @@ impl GlassBox {
             receivers.sort_by_key(|&i| (std::cmp::Reverse(self.units[&idx(units[i].0 .0, units[i].0 .1)].age), i));
             let max_trip = fam.iter().map(|&k| rules.resources[k].max_trip).max().unwrap_or(0);
             let rings = ((max_trip as f32 * fastest).ceil() as u32).div_ceil(BUCKET) as i64;
+            let reach_limit = max_trip as f32 * fastest;
             let all: Vec<usize> = (0..fam.len()).collect();
             for i in receivers {
                 let (p, _, _) = units[i];
+                let classed = tw.class_of[i].is_some() && nkeys > 1;
                 // Needs for a kind first, then the slot any kind fills
                 // (members by position in `fam`).
                 let keys: Vec<(usize, &[usize])> =
@@ -1774,98 +1879,139 @@ impl GlassBox {
                 for (key, accept) in keys {
                     let n = need[i][fam[key]];
                     let mut missing = n;
-                    let available = |left: &[f32]| accept.iter().any(|&j| left[j] > 0.0);
-                    if let Some(c) = acc[i].map(|a| a.0).filter(|_| available(&left)) {
-                        // Nearest senders first: rings of buckets.
-                        'rings: for ring in 0..=rings {
-                            for dz in -ring..=ring {
-                                for dx in -ring..=ring {
-                                    if dx.abs().max(dz.abs()) != ring {
-                                        continue;
-                                    }
-                                    let (cx, cz) = (p.0 as i64 / BUCKET as i64 + dx, p.1 as i64 / BUCKET as i64 + dz);
-                                    if cx < 0 || cz < 0 {
-                                        continue;
-                                    }
-                                    let Some(bucket) = buckets.get_mut(&(c, cx as u32, cz as u32)) else { continue };
-                                    if !accept.iter().any(|&j| bucket.left[j] > 0.0) {
-                                        continue;
-                                    }
-                                    for &s in &bucket.senders {
-                                        if s == i {
+                    {
+                        // Jobs that hire by class take the nearest people of their
+                        // class or richer, and poorer ones for at most a share of
+                        // their places.
+                        let (class_keys, poor) = if classed { tw.search(i, root, n) } else { (tw.receiver_keys(i, root), None) };
+                        let mut poor_taken = 0.0f32;
+                        let available = |left: &[f32], left_k: &[Vec<f32>], poor_taken: f32| {
+                            if nkeys > 1 {
+                                class_keys
+                                    .clone()
+                                    .filter(|&k| poor.is_none_or(|(own, cap)| k >= own || poor_taken < cap))
+                                    .any(|k| accept.iter().any(|&j| left_k[k as usize][j] > 0.0))
+                            } else {
+                                accept.iter().any(|&j| left[j] > 0.0)
+                            }
+                        };
+                        if let Some(c) = acc[i].map(|a| a.0).filter(|_| available(&left, &left_k, poor_taken)) {
+                            // Nearest senders first: rings of buckets.
+                            'rings: for ring in 0..=rings {
+                                for dz in -ring..=ring {
+                                    for dx in -ring..=ring {
+                                        if dx.abs().max(dz.abs()) != ring {
                                             continue;
                                         }
-                                        let sp = units[s].0;
-                                        let apart = sp.0.abs_diff(p.0) + sp.1.abs_diff(p.1);
-                                        let (mut dist, mut how) = trip_length(s, i, apart, true);
-                                        // A route the player drew takes what its vehicles hold at
-                                        // both ends; when it is full, people go by road if they can.
-                                        let stations = |how: usize| {
-                                            let k = how.checked_sub(LINE)?;
-                                            Some((k, acc[s]?.4[k]?.0, acc[i]?.4[k]?.0))
-                                        };
-                                        let space_on = |room: &[Option<Vec<f32>>; 5], how: usize| match stations(how) {
-                                            Some((k, sa, sb)) => room[k].as_ref().map_or(f32::INFINITY, |r| r[sa].min(r[sb])),
-                                            None => f32::INFINITY,
-                                        };
-                                        let mut space = space_on(&room, how);
-                                        if space <= 1e-3 {
-                                            (dist, how) = trip_length(s, i, apart, false);
-                                            space = f32::INFINITY;
+                                        let (cx, cz) = (p.0 as i64 / BUCKET as i64 + dx, p.1 as i64 / BUCKET as i64 + dz);
+                                        if cx < 0 || cz < 0 {
+                                            continue;
                                         }
-                                        for &j in accept {
-                                            let a = fam[j];
-                                            let take = stock[s][j].min(missing).min(space);
-                                            if take <= 0.0 || dist > rules.resources[a].max_trip as f32 {
+                                        if cx >= cw as i64 || cz >= ch as i64 {
+                                            continue;
+                                        }
+                                        for ck in class_keys.clone() {
+                                            if !occupied.get(ck as usize).is_some_and(|v| v[(cz as u32 * cw + cx as u32) as usize]) {
                                                 continue;
                                             }
-                                            if let Some((k, sa, sb)) = stations(how) {
-                                                if let Some(r) = room[k].as_mut() {
-                                                    r[sa] -= take;
-                                                    r[sb] -= take;
-                                                    space -= take;
+                                            let Some(bucket) = buckets.get_mut(&(c, cx as u32, cz as u32, ck)) else { continue };
+                                            if !accept.iter().any(|&j| bucket.left[j] > 0.0) {
+                                                continue;
+                                            }
+                                            for &s in &bucket.senders {
+                                                if s == i {
+                                                    continue;
                                                 }
-                                            }
-                                            stock[s][j] -= take;
-                                            left[j] -= take;
-                                            bucket.left[j] -= take;
-                                            missing -= take;
-                                            // Secondary impact: the trip asks other networks of the sender.
-                                            if !uses[a].is_empty() {
-                                                let sender = self.units.get_mut(&idx(sp.0, sp.1)).unwrap();
-                                                for &(ur, per) in &uses[a] {
-                                                    sender.extra[ur] += take * per;
+                                                let sp = units[s].0;
+                                                let apart = sp.0.abs_diff(p.0) + sp.1.abs_diff(p.1);
+                                                // Hiring by class looks further for fewer people:
+                                                // those no trip could bring are passed over at once.
+                                                if nkeys > 1 && apart as f32 > reach_limit {
+                                                    continue;
                                                 }
-                                            }
-                                            if a != root {
-                                                bal.delivered[a] += take;
-                                            }
-                                            // Road trips load the roads on their way.
-                                            let weight = match how {
-                                                ROAD => 1.0,
-                                                h if h == LINE + 3 => BUS_LOAD,
-                                                _ => 0.0,
-                                            };
-                                            let (out, back) = tide(a, Some(i));
-                                            if weight > 0.0 {
-                                                line_cells(sp, p, cw, |c| {
-                                                    load[c] += take * weight;
-                                                    load_now[c] += take * weight * (out + back);
-                                                });
-                                            }
-                                            // Who rode a route the player drew, by stop.
-                                            if let Some(k) = how.checked_sub(LINE).filter(|k| *k >= 2) {
-                                                for u in [s, i] {
-                                                    if let Some((st, _)) = acc[u].and_then(|a| a.4[k]) {
-                                                        *boarded.entry(lines[k].0.stations[st].origin).or_default() += take;
+                                                let (mut dist, mut how) = trip_length(s, i, apart, true);
+                                                // A route the player drew takes what its vehicles hold at
+                                                // both ends; when it is full, people go by road if they can.
+                                                let stations = |how: usize| {
+                                                    let k = how.checked_sub(LINE).filter(|k| *k < 5)?;
+                                                    Some((k, acc[s]?.4[k]?.0, acc[i]?.4[k]?.0))
+                                                };
+                                                let space_on = |room: &[Option<Vec<f32>>; 5], how: usize| match stations(how) {
+                                                    Some((k, sa, sb)) => room[k].as_ref().map_or(f32::INFINITY, |r| r[sa].min(r[sb])),
+                                                    None => f32::INFINITY,
+                                                };
+                                                let mut space = space_on(&room, how);
+                                                if space <= 1e-3 {
+                                                    (dist, how) = trip_length(s, i, apart, false);
+                                                    space = f32::INFINITY;
+                                                }
+                                                for &j in accept {
+                                                    let a = fam[j];
+                                                    let mut take = stock[s][j].min(missing).min(space);
+                                                    if let Some((_, cap)) = poor.filter(|(own, _)| ck < *own) {
+                                                        take = take.min(cap - poor_taken);
+                                                    }
+                                                    if take <= 0.0 || dist > rules.resources[a].max_trip as f32 {
+                                                        continue;
+                                                    }
+                                                    if let Some((k, sa, sb)) = stations(how) {
+                                                        if let Some(r) = room[k].as_mut() {
+                                                            r[sa] -= take;
+                                                            r[sb] -= take;
+                                                            space -= take;
+                                                        }
+                                                    }
+                                                    stock[s][j] -= take;
+                                                    left[j] -= take;
+                                                    if nkeys > 1 {
+                                                        left_k[ck as usize][j] -= take;
+                                                    }
+                                                    bucket.left[j] -= take;
+                                                    missing -= take;
+                                                    // Secondary impact: the trip asks other networks of the sender.
+                                                    if !uses[a].is_empty() {
+                                                        let sender = self.units.get_mut(&idx(sp.0, sp.1)).unwrap();
+                                                        for &(ur, per) in &uses[a] {
+                                                            sender.extra[ur] += take * per;
+                                                        }
+                                                    }
+                                                    if a != root {
+                                                        bal.delivered[a] += take;
+                                                    }
+                                                    // Road trips load the roads on their way.
+                                                    let weight = match how {
+                                                        ROAD => 1.0,
+                                                        h if h == LINE + 3 => BUS_LOAD,
+                                                        _ => 0.0,
+                                                    };
+                                                    let (out, back) = tide(a, Some(i));
+                                                    if weight > 0.0 {
+                                                        line_cells(sp, p, cw, |c| {
+                                                            load[c] += take * weight;
+                                                            load_now[c] += take * weight * (out + back);
+                                                        });
+                                                    }
+                                                    // Who rode a route the player drew, by stop.
+                                                    if let Some(k) = how.checked_sub(LINE).filter(|k| (2..5).contains(k)) {
+                                                        for u in [s, i] {
+                                                            if let Some((st, _)) = acc[u].and_then(|a| a.4[k]) {
+                                                                *boarded.entry(lines[k].0.stations[st].origin).or_default() += take;
+                                                            }
+                                                        }
+                                                    }
+                                                    let road = if how == HIGHWAY { 1.0 } else { weight };
+                                                    trips.push(Trip { resource: a, from: sp, to: p, amount: take, out, back, road });
+                                                    *tick_flows.entry(Link { resource: a, from: sp, to: p }).or_default() += take;
+                                                    if commuting {
+                                                        tw.commuted(s, i, take, dist, how);
+                                                    }
+                                                    if poor.is_some_and(|(own, _)| ck < own) {
+                                                        poor_taken += take;
+                                                    }
+                                                    if missing <= 1e-4 || !available(&left, &left_k, poor_taken) {
+                                                        break 'rings;
                                                     }
                                                 }
-                                            }
-                                            let road = if how == HIGHWAY { 1.0 } else { weight };
-                                            trips.push(Trip { resource: a, from: sp, to: p, amount: take, out, back, road });
-                                            *tick_flows.entry(Link { resource: a, from: sp, to: p }).or_default() += take;
-                                            if missing <= 1e-4 || !available(&left) {
-                                                break 'rings;
                                             }
                                         }
                                     }
@@ -1877,6 +2023,10 @@ impl GlassBox {
                     self.units.get_mut(&idx(p.0, p.1)).unwrap().received[fam[key]] += got;
                     bal.delivered[root] += got;
                     add(&mut bal.unmet, fam[key], root, missing.max(0.0));
+                    if tw.on.classes {
+                        let row = tw.row(i);
+                        add(&mut tw.unmet[row], fam[key], root, missing.max(0.0));
+                    }
                 }
             }
             // Room to grow. What a sender has to spare is what it has left,
@@ -1909,7 +2059,10 @@ impl GlassBox {
                                 if dx.abs().max(dz.abs()) != ring || cx < 0 || cz < 0 {
                                     continue;
                                 }
-                                let Some(bucket) = buckets.get(&(c, cx as u32, cz as u32)).filter(|b| b.left.iter().any(|&x| x > 0.0)) else { continue };
+                                let probe_key = tw.receiver_keys(i, root).start;
+                                let Some(bucket) = buckets.get(&(c, cx as u32, cz as u32, probe_key)).filter(|b| b.left.iter().any(|&x| x > 0.0)) else {
+                                    continue;
+                                };
                                 for &s in bucket.senders.iter().filter(|&&s| s != i) {
                                     let sp = units[s].0;
                                     let (dist, _) = trip_length(s, i, sp.0.abs_diff(p.0) + sp.1.abs_diff(p.1), true);
@@ -1934,6 +2087,10 @@ impl GlassBox {
                     if sends(*u, k) {
                         st.stock[k] = stock[i][j];
                         add(&mut bal.undelivered, k, root, stock[i][j]);
+                        if tw.on.classes {
+                            let row = tw.row(i);
+                            add(&mut tw.undelivered[row], k, root, stock[i][j]);
+                        }
                     }
                 }
                 if let Some(a) = acc[i] {
@@ -1944,6 +2101,7 @@ impl GlassBox {
             }
         }
 
+        crate::society::profile::add("agents", t_agents);
         // Trade with neighbouring cities (regions): running averages of what
         // is left over and lacking, then the gates (border crossings) bring
         // in what was bought and take out what was sold, as far as their
@@ -2395,6 +2553,7 @@ impl GlassBox {
         // Consuming rules cannot take a map below zero.
         self.layers.iter_mut().flatten().for_each(|v| *v = v.max(0.0));
 
+        let t_sat = crate::society::profile::start();
         // 6. Satisfaction: the share of needs met (own needs and those of trips).
         let mood: f32 = self.active_stances(&rules).map(|st| st.satisfaction).sum();
         for (n, (p, u, _)) in units.iter().enumerate() {
@@ -2432,14 +2591,21 @@ impl GlassBox {
             let starving = pinch < 1.0;
             let mut s = if total > 0.0 { met / total * pinch } else { 1.0 };
             for (lname, b) in &def.requires {
-                let v = self.layers[rules.layer(lname).unwrap()][i as usize];
+                // A society map whose mechanic is off has no value: the condition holds.
+                let Some(v) = self.map_at(&rules, lname, i as usize) else { continue };
                 if b.min.is_some_and(|m| v < m) || b.max.is_some_and(|m| v > m) {
                     s *= 0.5;
                 }
             }
+            // A building with a class: its own conditions and tax rates.
+            let classed = tw.class_of[n].is_some();
+            if classed {
+                let (f, add) = self.class_mood(&rules, &tw, n, i as usize, unit_zone[*u], &|r: &str| def.produce.contains_key(r));
+                s = s * f + add;
+            }
             // Policies and taxes above (or below) their default rate.
             s += mood;
-            for t in rules.taxes.iter().filter(|t| taxes_zone(t, &rules, unit_zone[*u]) && def.produce.contains_key(&t.resource)) {
+            for t in rules.taxes.iter().filter(|t| !classed && taxes_zone(t, &rules, unit_zone[*u]) && def.produce.contains_key(&t.resource)) {
                 s += t.mood(self.tax_rate(&rules, &t.id));
             }
             if unit_zone[*u].is_some() {
@@ -2460,6 +2626,7 @@ impl GlassBox {
             st.struggling = if st.satisfaction < g.level_down { st.struggling.saturating_add(1) } else { 0 };
         }
 
+        crate::society::profile::add("satisfaction", t_sat);
         // 7. Demand and growth.
         for (zi, z) in rules.zones.iter().enumerate() {
             let mut d = z.base_demand;
@@ -2492,7 +2659,12 @@ impl GlassBox {
         }
         self.metrics = metrics;
         self.churn = [0; 4];
+        let t1 = crate::society::profile::start();
+        self.society_end(&rules, layer, terrain, &units, tw, rng);
+        crate::society::profile::add("society end", t1);
+        let t2 = crate::society::profile::start();
         self.grow(&rules, layer, terrain, footprints, rng);
+        crate::society::profile::add("grow", t2);
         self.zone_rules(&rules, layer, terrain, footprints, rng);
         self.read_sensors(&rules, layer, terrain, &trips);
         self.record(&rules, layer, *fund);
@@ -2734,6 +2906,7 @@ impl GlassBox {
         for (label, n) in ["Built", "Abandoned", "Levelled up", "Levelled down"].iter().zip(self.churn) {
             v.push((format!("Growth/{label}"), n as f32));
         }
+        self.society_series(rules, &mut v);
         self.series.push(self.tick, v.iter().map(|(k, x)| (k.as_str(), *x)));
     }
 
@@ -2809,11 +2982,17 @@ impl GlassBox {
                 }
                 let ok = zr.tests.iter().all(|t| {
                     let v = match t.scope {
-                        crate::rules::Scope::Map => rules.layer(&t.id).map_or(0.0, |li| self.layers[li][(l * width + w) as usize]),
+                        crate::rules::Scope::Map => self.map_at(rules, &t.id, (l * width + w) as usize).unwrap_or(0.0),
                         // `demand.<zone>`: that zone's demand.
                         crate::rules::Scope::Global => match t.id.strip_prefix("demand.").and_then(|z| rules.zones.iter().position(|x| x.id == z)) {
                             Some(zi) => self.demand[zi],
-                            None => rules.resource(&t.id).map(|ri| self.balances.produced[ri]).or_else(|| self.metrics.get(&t.id).copied()).unwrap_or(0.0),
+                            None => match t.id.as_str() {
+                                // The people's schooling and health, city-wide (`[cohorts]`).
+                                "people.schooling" => self.society.stats.schooling[1],
+                                "people.health" => self.society.stats.health,
+                                "people.commute" => self.society.stats.commute,
+                                id => rules.resource(id).map(|ri| self.balances.produced[ri]).or_else(|| self.metrics.get(id).copied()).unwrap_or(0.0),
+                            },
                         },
                     };
                     t.cmp.holds(v, t.value)
@@ -2843,6 +3022,7 @@ impl GlassBox {
         let g = &rules.growth;
         let (width, length) = (layer.width(), layer.length());
         let comps = self.components(rules, layer, terrain);
+        let classes = self.on(rules).classes;
         let road_near = |layer: &BuildingLayer, w: u32, l: u32| {
             let (w1, l1, w2, l2) = terrain.around(w, l, g.road_access);
             layer.contains(Rect { w1, l1, w2, l2 }, crate::layer::Query::RoadAccess)
@@ -2890,7 +3070,7 @@ impl GlassBox {
             // mode a ladder zone's are one ladder, whatever was painted).
             let chains: Vec<Vec<&str>> = (0..z.densities.len()).map(|d| rules.chain(zi, d as u8, self.builder)).collect();
             // New buildings on empty plots.
-            if self.demand[zi] > 0.5 && !saturated {
+            if self.wants(rules, zi, None) > 0.5 && !saturated {
                 let mut plots: Vec<(u32, u32)> =
                     layer.structures().filter(|(_, s)| s.code == code && s.unit.is_none() && s.level == 0).map(|(p, _)| p).collect();
                 plots.shuffle(rng);
@@ -2909,9 +3089,22 @@ impl GlassBox {
                     if !self.unlocked(rules, chain[0]) {
                         continue;
                     }
+                    // With classes, one that wants the place and wants to come builds.
+                    let key = l * width + w;
+                    let class = if classes && rules.classed_zone(zi) {
+                        match self.pick_class(rules, zi, key as usize, rng) {
+                            Some(c) => Some(c),
+                            None => continue,
+                        }
+                    } else {
+                        None
+                    };
                     if set_rung(layer, terrain, footprints, rng, (w, l), rules, zi, chain, 0, self.builder) {
                         placed += 1;
                         self.churn[0] += 1;
+                        if let Some(c) = class {
+                            self.units.entry(key).or_insert_with(|| UnitState { satisfaction: 0.5, ..Default::default() }).class = Some(c);
+                        }
                     }
                 }
             }
@@ -2936,12 +3129,13 @@ impl GlassBox {
                 // empties a plot. Buildings grow only while their zone is
                 // in demand (people want to move in).
                 let neglected = g.neglect > 0 && st.starved >= g.neglect && k > 0;
-                let (up, down) = (st.thriving >= g.patience && self.demand[zi] > 0.5, st.struggling >= g.patience || neglected);
+                let class = st.class.map(|c| c as usize).filter(|_| classes);
+                let (up, down) = (st.thriving >= g.patience && self.wants(rules, zi, class) > 0.5, st.struggling >= g.patience || neglected);
                 // Never grow into a unit whose map requirements already fail
                 // here: it would only shrink back, and flicker.
                 let fits = |unit: usize| {
                     rules.units[unit].requires.iter().all(|(l, b)| {
-                        let v = rules.layer(l).map_or(0.0, |li| self.layers[li][key as usize]);
+                        let Some(v) = self.map_at(rules, l, key as usize) else { return true };
                         !(b.min.is_some_and(|m| v < m) || b.max.is_some_and(|m| v > m))
                     })
                 };
@@ -3345,7 +3539,7 @@ impl Structure {
 
 /// Whether a tax applies to units of `zone` (a tax naming no zones applies
 /// to every unit).
-fn taxes_zone(t: &TaxDef, rules: &Ruleset, zone: Option<usize>) -> bool {
+pub(crate) fn taxes_zone(t: &TaxDef, rules: &Ruleset, zone: Option<usize>) -> bool {
     t.zones.is_empty() || zone.is_some_and(|z| t.zones.iter().any(|id| id == &rules.zones[z].id))
 }
 

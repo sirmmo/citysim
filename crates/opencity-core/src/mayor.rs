@@ -341,6 +341,27 @@ impl City {
                     say(format!("{:.0} people have no home: zone homes where there is room, or they leave.", gb.homeless), None);
                 }
             }
+            // Demand held back by a cap: what would lift it (one line per cap).
+            let mut said = std::collections::BTreeSet::new();
+            for (zi, class, k, st) in gb.capped_by(rules) {
+                if !said.insert(k) {
+                    continue;
+                }
+                let cap = &rules.caps[k];
+                let who = match class {
+                    Some(c) => format!("{} ({})", rules.zones[zi].name, rules.classes[c].name.to_lowercase()),
+                    None => rules.zones[zi].name.clone(),
+                };
+                let what = rules.cap_measure(cap, zi).map_or("", |r| {
+                    if Some(r) == rules.population.as_deref().and_then(|p| rules.resource(p)) {
+                        " residents"
+                    } else {
+                        " jobs"
+                    }
+                });
+                let advice = if cap.advice.is_empty() { String::new() } else { format!(" {}", cap.advice) };
+                say(format!("{who} demand is capped by {}: {:.0} of {:.0}{what}.{advice}", cap.name, st.size, st.limit), None);
+            }
             let mut complaints = self.complaints();
             complaints.sort_by(|a, b| b.points.total_cmp(&a.points));
             for c in complaints.into_iter().filter(|c| c.share >= 0.15) {

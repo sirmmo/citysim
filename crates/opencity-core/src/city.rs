@@ -722,6 +722,7 @@ impl City {
         let mut gb = self.glassbox.take().unwrap();
         gb.hour = (self.tides && self.clocked).then(|| self.hour());
         gb.sky = Some(self.sky_at(gb.tick));
+        gb.ticks_a_year = Some((MS_PER_DAY * 360.0 / self.sim_interval_ms()) as f32);
         gb.approval = Some(self.mayor.approval);
         gb.district_policy = policies;
         let trips = gb.tick(&mut self.layer, &self.terrain, &self.footprints, &mut self.fund, &mut self.rng);

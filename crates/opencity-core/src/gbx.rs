@@ -389,7 +389,8 @@ fn declare_resource(rules: &mut Ruleset, id: &str, transport: Transport, network
 }
 
 fn declare_layer(rules: &mut Ruleset, id: &str) {
-    if rules.layer(id).is_some() {
+    // The society maps (`people.schooling`, `desire.high`) are the engine's.
+    if rules.layer(id).is_some() || crate::society::is_society_map(id) {
         return;
     }
     rules.layers.push(LayerDef {

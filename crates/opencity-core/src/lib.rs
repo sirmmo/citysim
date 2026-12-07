@@ -23,6 +23,7 @@ pub mod save;
 pub mod scenario;
 pub mod series;
 pub mod sim;
+pub mod society;
 pub mod terrain;
 pub mod traffic;
 pub mod transit;

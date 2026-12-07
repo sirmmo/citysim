@@ -539,6 +539,13 @@ pub struct UnitDef {
     /// Makes a neighbourhood of the tiles this far around it (0: none).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub district: u32,
+    /// School places it offers, by age group (`children`, `adults`, `all`),
+    /// when the city plays with education and health (`[cohorts]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub teaches: BTreeMap<String, f32>,
+    /// People it can care for (`[cohorts]`).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub heals: f32,
 }
 
 /// What a unit's production follows (`follows`).
@@ -774,6 +781,22 @@ pub struct Ruleset {
     /// Shift changes of the units that work round the clock (`[shifts]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shifts: Option<ShiftsDef>,
+    /// Wealth classes (`[[class]]`): a city playing with classes gives
+    /// every zone building one.
+    #[serde(default, rename = "class", skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<crate::society::ClassDef>,
+    /// How classes settle and move (`[classes]`).
+    #[serde(default, rename = "classes", skip_serializing_if = "crate::society::ClassRules::is_default")]
+    pub class_rules: crate::society::ClassRules,
+    /// Demand caps lifted by amenities (`[[cap]]`).
+    #[serde(default, rename = "cap", skip_serializing_if = "Vec::is_empty")]
+    pub caps: Vec<crate::society::CapDef>,
+    /// Commute times and walking (`[commute]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commute: Option<crate::society::CommuteDef>,
+    /// Age, schooling and health of the people (`[cohorts]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohorts: Option<crate::society::CohortDef>,
 }
 
 /// Something residents complain about (`[[complaint]]`): a map layer too
@@ -1646,8 +1669,14 @@ impl Ruleset {
                     return err(format!("unit {}: outlet {r} must weigh more than 0", u.id));
                 }
             }
-            for l in u.emits.keys().chain(u.requires.keys()) {
+            for l in u.emits.keys() {
                 if self.layer(l).is_none() {
+                    return err(format!("unit {}: unknown layer {l}", u.id));
+                }
+            }
+            // Requirements may also be on the society maps (`people.schooling`).
+            for l in u.requires.keys() {
+                if !self.knows_map(l) {
                     return err(format!("unit {}: unknown layer {l}", u.id));
                 }
             }
@@ -1726,6 +1755,9 @@ impl Ruleset {
                 if self.layer(l).is_none() {
                     return err(format!("mapRule {}: unknown map {l}", r.name));
                 }
+            }
+            if let Some(c) = r.conditions.iter().find(|c| self.layer(&c.id).is_none()) {
+                return err(format!("mapRule {}: reads map layers only, not {}", r.name, c.id));
             }
         }
         for r in &self.zone_rules {
@@ -1863,6 +1895,9 @@ impl Ruleset {
             if self.resource(p).is_none() {
                 return err(format!("population: unknown resource {p}"));
             }
+        }
+        if let Err(m) = self.validate_society() {
+            return err(m);
         }
         Ok(())
     }
