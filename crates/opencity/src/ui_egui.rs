@@ -77,6 +77,8 @@ pub enum Command {
     /// Show day and night, seasons and weather on the map; traffic then
     /// follows the hour too.
     SetDayNight(bool),
+    /// How much detail streets are drawn with (kept between sessions).
+    SetRoadDetail(opencity_assets::settings::RoadDetail),
     /// Leave a sensor at a tile (GlassBox rules).
     AddSensor((u32, u32)),
     /// Take a sensor away, by name.
@@ -150,6 +152,8 @@ pub struct View<'a> {
     pub underground: bool,
     /// The OpenTactics holding this city is run for, if any.
     pub holding: Option<crate::holdingui::HoldingView<'a>>,
+    /// How much detail streets are drawn with.
+    pub road_detail: opencity_assets::settings::RoadDetail,
 }
 
 #[derive(Default)]
@@ -801,6 +805,19 @@ impl EguiUi {
                     {
                         out.push(Command::SetDayNight(self.day_night));
                     }
+                    ui.menu_button("Streets", |ui| {
+                        use opencity_assets::settings::RoadDetail;
+                        for (detail, label, hint) in [
+                            (RoadDetail::Full, "Detailed", "Kerbs, footways, road markings, junctions, street lamps (lit at night), traffic lights and trees"),
+                            (RoadDetail::Simple, "Simple", "The same streets without lamps, lights and trees, with smaller textures: for slow computers and phones"),
+                            (RoadDetail::Classic, "Classic", "OpenCity's own road pieces"),
+                        ] {
+                            if ui.radio(view.road_detail == detail, label).on_hover_text(hint).clicked() {
+                                out.push(Command::SetRoadDetail(detail));
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     let mut elections = view.city.mayor.elections;
                     if ui
                         .checkbox(&mut elections, "Elections")

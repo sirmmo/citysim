@@ -5,15 +5,17 @@
 //! the city changes. With [`Gpu`] available it lives in GPU buffers and
 //! buildings are instanced; otherwise macroquad's immediate path is used.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use macroquad::models::{draw_mesh, Mesh, Vertex};
 use macroquad::prelude::*;
+use opencity_assets::settings::RoadDetail;
 use opencity_assets::{Catalog, Look};
 use opencity_core::{layer::TileKind, terrain::HEIGHT_MAX, City, Direction, GraphicCode, Rect, RoadKind, StructureCode, Terrain};
 
 use crate::gpu::{Gpu, GpuMesh, Instance};
+use crate::roadart::{self, Style};
 use crate::roads;
 
 /// Direction of the sun used to bake shading into vertex colours.
@@ -144,10 +146,24 @@ pub struct Renderer {
     terrain: Static,
     terrain_key: Option<Vec<i8>>,
     roads: Static,
-    /// Generated surfaces of the road kinds other than streets.
+    /// Generated surfaces of the road kinds other than streets (classic roads).
     road_surfaces: HashMap<RoadKind, Texture2D>,
+    /// How streets are drawn: detailed (with or without furniture) or classic.
+    road_detail: RoadDetail,
+    /// Detailed road art by style and texels per tile: the ribbon texture
+    /// and the junction atlas.
+    road_art: HashMap<(Style, u32), (Texture2D, Texture2D)>,
+    /// Junctions that got traffic lights keep them while they stand, so
+    /// they do not come and go with the rush hour.
+    signals: HashSet<(u32, u32)>,
+    /// Street furniture models by name under `models/` (None: missing).
+    furniture: HashMap<String, Option<(opencity_assets::obj::ObjMesh, Option<Texture2D>)>>,
+    /// Street lamps: the ground under each and its head, lit at night.
+    lamps: Vec<(Vec3, Vec3)>,
     /// (layer revision, terrain revision) the scene was built for.
     scene_key: Option<(u64, u64)>,
+    /// What the roads were last built from (see `roads_key`).
+    roads_key: Option<u64>,
     terrain_revision: u64,
     /// Light, sky and ground of the hour, season and weather.
     pub atmosphere: Atmosphere,
@@ -200,7 +216,13 @@ impl Renderer {
             terrain_key: None,
             roads: Static::default(),
             road_surfaces: HashMap::new(),
+            road_detail: RoadDetail::default(),
+            road_art: HashMap::new(),
+            signals: HashSet::new(),
+            furniture: HashMap::new(),
+            lamps: Vec::new(),
             scene_key: None,
+            roads_key: None,
             terrain_revision: 0,
             instances: Vec::new(),
         }
@@ -217,8 +239,25 @@ impl Renderer {
         }
         self.variants.clear();
         self.pier = None;
+        self.road_art.clear();
+        self.furniture.clear();
         self.terrain_key = None;
         self.scene_key = None;
+        self.roads_key = None;
+    }
+
+    pub fn road_detail(&self) -> RoadDetail {
+        self.road_detail
+    }
+
+    /// Changes how streets are drawn; the scene is rebuilt on the next frame.
+    pub fn set_road_detail(&mut self, detail: RoadDetail) {
+        if detail != self.road_detail {
+            self.road_detail = detail;
+            self.road_art.clear();
+            self.scene_key = None;
+            self.roads_key = None;
+        }
     }
 
     /// The skin's bridge pier model, loaded on first use.
@@ -399,7 +438,7 @@ impl Renderer {
         let mut groups: HashMap<ModelKey, Vec<Instance>> = HashMap::new();
         for ((w, l), tile) in city.layer.tiles() {
             let TileKind::Main(s) = &tile.kind else { continue };
-            if s.code == StructureCode::Road && !roads::uses_model(s.connections, s.road) {
+            if s.code == StructureCode::Road && (self.road_detail != RoadDetail::Classic || !roads::uses_model(s.connections, s.road)) {
                 continue;
             }
             let c = t.tile_corners(w, l);
@@ -433,7 +472,13 @@ impl Renderer {
             let buf = self.gpu.as_ref().map(|g| g.instances(&list));
             self.instances.push((gc, buf, list));
         }
-        self.build_roads(city);
+        // Roads only when they (or the ground, the junctions with lights,
+        // the bus stops) changed, not with every building that grows.
+        let roads_key = self.roads_key(city);
+        if self.roads_key != Some(roads_key) {
+            self.roads_key = Some(roads_key);
+            self.build_roads(city);
+        }
         log::debug!("scene rebuilt in {:.2} ms", (get_time() - started) * 1000.0);
     }
 
@@ -459,10 +504,54 @@ impl Renderer {
         Some(tex)
     }
 
+    /// What the roads are drawn from: road tiles, bus stops, the junctions
+    /// with lights (updated here: busy junctions get lights and keep them
+    /// while they stand), the ground and the detail.
+    fn roads_key(&mut self, city: &City) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.terrain_revision, self.road_detail as u8).hash(&mut h);
+        let mut junctions = HashSet::new();
+        for (tile, s) in city.layer.structures() {
+            match s.code {
+                StructureCode::Road => {
+                    (tile, s.connections, s.road).hash(&mut h);
+                    if s.connections.count_ones() >= 3 {
+                        junctions.insert(tile);
+                    }
+                }
+                StructureCode::BusStop => tile.hash(&mut h),
+                _ => {}
+            }
+        }
+        if self.road_detail != RoadDetail::Classic {
+            self.signals.retain(|t| junctions.contains(t));
+            for t in junctions {
+                if roads::busy(city, t) {
+                    self.signals.insert(t);
+                }
+            }
+            let mut lit: Vec<_> = self.signals.iter().copied().collect();
+            lit.sort_unstable();
+            lit.hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// Smooth, textured ribbons along road centre lines, one surface per
     /// kind of road, and flat patches for crossings without models.
     fn build_roads(&mut self, city: &City) {
         self.roads.clear(self.gpu.as_ref());
+        self.lamps.clear();
+        if self.road_detail == RoadDetail::Classic {
+            self.build_classic_roads(city);
+        } else {
+            self.build_detailed_roads(city);
+        }
+        self.build_piers(city);
+    }
+
+    fn build_classic_roads(&mut self, city: &City) {
         let t = &city.terrain;
         let color = rgba(self.look.apply([1.0, 1.0, 1.0, 1.0]), shade(Vec3::Y));
         let lines = roads::centre_lines(city);
@@ -542,9 +631,368 @@ impl Renderer {
                 self.roads.push(self.gpu.as_ref(), m);
             }
         }
-        // Bridge piers under every road tile over water: the skin's model,
-        // two per tile across the road, stretched from the bed to the deck;
-        // without one, a dark column.
+    }
+
+    /// The detailed road art of a style: its ribbon texture and junction
+    /// atlas, painted on first use, repeating and mipmapped.
+    fn road_art(&mut self, style: Style, px: u32) -> (Texture2D, Texture2D) {
+        if let Some(t) = self.road_art.get(&(style, px)) {
+            return t.clone();
+        }
+        let started = get_time();
+        let upload = |img: roadart::Image| {
+            let tex = Texture2D::from_rgba8(img.width as u16, img.height as u16, &img.rgba);
+            let ctx = unsafe { get_internal_gl() }.quad_context;
+            let id = tex.raw_miniquad_id();
+            ctx.texture_set_wrap(id, macroquad::miniquad::TextureWrap::Repeat, macroquad::miniquad::TextureWrap::Repeat);
+            // Mipmaps keep thin lines and joints from shimmering far away.
+            ctx.texture_generate_mipmaps(id);
+            ctx.texture_set_min_filter(id, macroquad::miniquad::FilterMode::Linear, macroquad::miniquad::MipmapFilterMode::Linear);
+            ctx.texture_set_mag_filter(id, macroquad::miniquad::FilterMode::Linear);
+            tex
+        };
+        let pair = (upload(roadart::ribbon(style, px)), upload(roadart::atlas(style, px)));
+        log::debug!("road art {style:?} painted in {:.1} ms", (get_time() - started) * 1000.0);
+        self.road_art.insert((style, px), pair.clone());
+        pair
+    }
+
+    /// A street furniture model (`kenney/city-roads/light-curved`) and its
+    /// colour map, if it has one; loaded on first use.
+    fn furniture_model(&mut self, name: &str) -> Option<(opencity_assets::obj::ObjMesh, Option<Texture2D>)> {
+        if !self.furniture.contains_key(name) {
+            let path = self.catalog.path(&format!("models/{name}.obj"));
+            let loaded = opencity_assets::obj::load(&path).map_err(|e| log::warn!("street furniture {name}: {e}")).ok().map(|obj| {
+                let map = path.parent().map(|d| d.join("colormap.png")).filter(|p| opencity_assets::read_bytes(p).is_ok());
+                (obj, map.map(|p| self.texture(&p)))
+            });
+            self.furniture.insert(name.to_string(), loaded);
+        }
+        self.furniture.get(name).cloned().flatten()
+    }
+
+    /// Streets as the skin paves them (see `roadart`): ribbons along the
+    /// stretches, a junction cell on every node, kerbs, railings and
+    /// barriers, and, in full detail, lamps, traffic lights and trees.
+    fn build_detailed_roads(&mut self, city: &City) {
+        let t = &city.terrain;
+        let full = self.road_detail == RoadDetail::Full;
+        let px = if full { 128 } else { 64 };
+        let look = self.look.roads.clone();
+        let lines = roads::stretches(city);
+        let nodes = roads::nodes(city);
+        let white = rgba(self.look.apply([1.0, 1.0, 1.0, 1.0]), shade(Vec3::Y));
+        let mut props = MeshBuilder::new(None);
+        let mut placed: Vec<Placement> = Vec::new();
+        for kind in RoadKind::ALL {
+            if !lines.iter().any(|l| l.kind == kind) && !nodes.iter().any(|n| n.kind == kind) {
+                continue;
+            }
+            let style = Style::of(kind, &look);
+            let p = style.profile();
+            let (ribbon_tex, atlas_tex) = self.road_art(style, px);
+            // Wider roads sit a hair higher, so they cover the narrower
+            // ones they meet; junctions a hair over their stretches.
+            let lift = ROAD_LIFT + p.half * 0.01;
+            let at = |q: Vec2, lift: f32| vec3(q.x, deck_height(t, q.x, q.y) + lift, q.y);
+            let v = |pos: Vec3, u: f32, w: f32| Vertex { position: pos, uv: vec2(u, w), color: white, normal: Vec4::ZERO };
+            let mut b = MeshBuilder::new(Some(ribbon_tex));
+            // Offsets across the road where it is cut into strips (from
+            // the left edge, +half, to the right one).
+            let across: Vec<f32> = grid_steps(p.half).into_iter().rev().collect();
+            for line in lines.iter().filter(|l| l.kind == kind) {
+                let pts = split_at_tile_edges(roads::smooth(&line.points, line.closed).into_iter().map(Vec2::from).collect(), line.closed);
+                let frames = ribbon_frames(&pts, line.closed);
+                let total: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let n = pts.len();
+                let segs = if line.closed { n } else { n - 1 };
+                let mut along = 0.0f32;
+                let mut next_lamp = 0.5f32;
+                let mut lamp_side = 1.0f32;
+                let mut next_tree = 1.0f32;
+                for i in 0..segs {
+                    let j = (i + 1) % n;
+                    let len = pts[i].distance(pts[j]);
+                    let ((p0, s0), (p1, s1)) = (frames[i], frames[j]);
+                    let (v0, v1) = (along / roadart::RIBBON_TILES as f32, (along + len) / roadart::RIBBON_TILES as f32);
+                    // Several strips across, so the road follows the ground
+                    // where it crosses from one tile's slope to the next.
+                    for w in across.windows(2) {
+                        let (a, z) = (w[0], w[1]);
+                        let (ua, uz) = (0.5 - a / (2.0 * p.half), 0.5 - z / (2.0 * p.half));
+                        b.quad([
+                            v(at(p0 + s0 * a, lift), ua, v0),
+                            v(at(p0 + s0 * z, lift), uz, v0),
+                            v(at(p1 + s1 * z, lift), uz, v1),
+                            v(at(p1 + s1 * a, lift), ua, v1),
+                        ]);
+                    }
+                    let water = height_at(t, p0.x, p0.y) < -0.01 || height_at(t, p1.x, p1.y) < -0.01;
+                    if water {
+                        self.bridge_sides(&mut props, &style, [p0, p1], [s0, s1], lift, t);
+                    }
+                    if kind == RoadKind::Highway {
+                        self.highway_barriers(&mut props, [p0, p1], [s0, s1], lift, t);
+                    }
+                    // Furniture along the stretch, spaced by distance.
+                    if full {
+                        while next_lamp < along + len {
+                            let f = (next_lamp - along) / len.max(1e-4);
+                            let (q, side) = (p0.lerp(p1, f), s0.lerp(s1, f).normalize_or_zero());
+                            // Not at the very ends: junction corners and turning heads.
+                            let clear = line.closed || (next_lamp > 0.3 && next_lamp < total - 0.45);
+                            if let Some(lamp) = look.lamp.as_ref().filter(|_| lamps_on(&style) && clear) {
+                                if kind == RoadKind::Highway {
+                                    for sgn in [1.0, -1.0] {
+                                        placed.push(Placement::lamp(lamp, at(q + side * sgn * 0.035, 0.0), side * sgn));
+                                    }
+                                } else {
+                                    let off = if style.has_footway() { p.carriage + p.kerb + 0.035 } else { p.half - 0.05 };
+                                    placed.push(Placement::lamp(lamp, at(q + side * lamp_side * off, 0.0), -side * lamp_side));
+                                }
+                            }
+                            lamp_side = -lamp_side;
+                            next_lamp += if kind == RoadKind::Highway { 2.0 } else { 1.0 };
+                        }
+                        while next_tree < along + len {
+                            let f = (next_tree - along) / len.max(1e-4);
+                            let (q, side) = (p0.lerp(p1, f), s0.lerp(s1, f).normalize_or_zero());
+                            if let Some(tree) = look.street_tree.as_ref().filter(|_| kind == RoadKind::Tram && style.has_footway() && !water) {
+                                let off = p.carriage + p.kerb + p.footway() * 0.6;
+                                for sgn in [1.0, -1.0] {
+                                    placed.push(Placement { model: tree.clone(), at: at(q + side * sgn * off, 0.0), facing: side, height: 0.58, lamp: false });
+                                }
+                            }
+                            next_tree += 1.5;
+                        }
+                    }
+                    along += len;
+                }
+            }
+            for m in b.finish() {
+                self.roads.push(self.gpu.as_ref(), m);
+            }
+            // Junctions, dead ends and lone tiles: one cell each, laid over
+            // the ground in a grid so it follows slopes.
+            let mut b = MeshBuilder::new(Some(atlas_tex));
+            let span = style.cell_span();
+            // The cell's grid, with lines on the tile's edges so it bends with the ground.
+            let grid: Vec<f32> = grid_steps(span * 0.5).into_iter().map(|g| g / span + 0.5).collect();
+            let cell = |b: &mut MeshBuilder, index: u32, c: Vec2, east: Vec2, lift: f32| {
+                let south = vec2(-east.y, east.x);
+                let corner = |i: usize, j: usize| {
+                    let f = [grid[i], grid[j]];
+                    let q = c + east * ((f[0] - 0.5) * span) + south * ((f[1] - 0.5) * span);
+                    let uv = roadart::cell_uv(index, f, px);
+                    v(at(q, lift), uv[0], uv[1])
+                };
+                for j in 0..grid.len() - 1 {
+                    for i in 0..grid.len() - 1 {
+                        b.quad([corner(i, j), corner(i, j + 1), corner(i + 1, j + 1), corner(i + 1, j)]);
+                    }
+                }
+            };
+            for node in nodes.iter().filter(|n| n.kind == kind) {
+                let control = roads::control(node.junction, self.signals.contains(&node.tile));
+                let index = roadart::cell_index(node.mask, roadart::variant(control.all_arms()));
+                let c = vec2(node.tile.0 as f32 + 0.5, node.tile.1 as f32 + 0.5);
+                cell(&mut b, index, c, Vec2::X, lift + 0.003);
+                // Tram rails across the junction, on the arms that lead to
+                // tram streets.
+                for d in Direction::ALL.into_iter().filter(|d| node.mask & d.mask() != 0) {
+                    let tram = city
+                        .terrain
+                        .neighbour(node.tile.0, node.tile.1, d)
+                        .and_then(|n| city.layer.structure_at(n.0, n.1))
+                        .is_some_and(|s| s.road == RoadKind::Tram);
+                    if tram && kind != RoadKind::Rail {
+                        let (dx, dz) = d.delta();
+                        let (dir, side) = (vec2(dx as f32, dz as f32), vec2(-dz as f32, dx as f32));
+                        let track = Style::of(RoadKind::Tram, &look).profile().carriage * 0.5;
+                        for off in [-track - 0.0685, -track + 0.0685, track - 0.0685, track + 0.0685] {
+                            let a = c + side * off - dir * (track + 0.07);
+                            let z = c + side * off + dir * 0.5;
+                            rail_strip(&mut props, [a, z], lift + 0.006, t, self.look.apply([0.66, 0.66, 0.70, 1.0]));
+                        }
+                    }
+                }
+                if full && control == roads::Control::Signals {
+                    if let Some(model) = &look.traffic_light {
+                        // One at each arm, on the kerb to the right of the
+                        // traffic coming in, facing it.
+                        for d in Direction::ALL.into_iter().filter(|d| node.mask & d.mask() != 0) {
+                            let (dx, dz) = d.delta();
+                            let (dir, side) = (vec2(dx as f32, dz as f32), vec2(dz as f32, -dx as f32));
+                            let q = c + dir * (p.carriage + 0.03) + side * (p.carriage + p.kerb + 0.03);
+                            // The Kenney light's lenses look along its -x: turn
+                            // its -z a quarter from the way they should face.
+                            placed.push(Placement { model: model.clone(), at: at(q, 0.0), facing: vec2(-dir.y, dir.x), height: 0.42, lamp: false });
+                        }
+                    }
+                }
+            }
+            // Bus stop markings on the street beside each bus stop.
+            if style.markings && matches!(kind, RoadKind::Street | RoadKind::Tram) {
+                for (stop, road) in bus_bays(city, kind) {
+                    let c = vec2(road.0 as f32 + 0.5, road.1 as f32 + 0.5);
+                    let east = vec2(stop.0 as f32 - road.0 as f32, stop.1 as f32 - road.1 as f32);
+                    cell(&mut b, roadart::BUS_BAY, c, east, lift + 0.004);
+                }
+            }
+            for m in b.finish() {
+                self.roads.push(self.gpu.as_ref(), m);
+            }
+        }
+        for m in props.finish() {
+            self.roads.push(self.gpu.as_ref(), m);
+        }
+        self.build_furniture(&placed);
+    }
+
+    /// Bakes street furniture into static meshes, one per colour map.
+    fn build_furniture(&mut self, placed: &[Placement]) {
+        let mut builders: Vec<(Option<Texture2D>, MeshBuilder)> = Vec::new();
+        for item in placed {
+            let Some((obj, map)) = self.furniture_model(&item.model) else { continue };
+            let (lo, hi) = obj.bounds();
+            let k = item.height / (hi[1] - lo[1]).max(1e-3);
+            // The model's -z (a lamp's arm) turns towards `facing`.
+            let f = item.facing.normalize_or_zero();
+            let (cs, sn) = (-f.y, -f.x);
+            let place = |q: [f32; 3]| {
+                let (x, z) = (q[0] * k, q[2] * k);
+                item.at + vec3(x * cs + z * sn, (q[1] - lo[1]) * k, -x * sn + z * cs)
+            };
+            if item.lamp {
+                let head = place([0.0, hi[1] - (hi[1] - lo[1]) * 0.04, lo[2] * 0.9]);
+                self.lamps.push((vec3(head.x, item.at.y, head.z), head));
+            }
+            let key = map.as_ref().map(|t| t.raw_miniquad_id());
+            let at = match builders.iter().position(|(m, _)| m.as_ref().map(|t| t.raw_miniquad_id()) == key) {
+                Some(i) => i,
+                None => {
+                    builders.push((map.clone(), MeshBuilder::new(map.clone())));
+                    builders.len() - 1
+                }
+            };
+            let b = &mut builders[at].1;
+            for tri in &obj.triangles {
+                let p = tri.map(|i| place(obj.positions[i as usize]));
+                let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                let vx = |i: usize| {
+                    let c = obj.colors[tri[i] as usize];
+                    Vertex {
+                        position: p[i],
+                        uv: Vec2::from(obj.uvs[tri[i] as usize]),
+                        color: rgba(self.look.apply([c[0], c[1], c[2], 1.0]), shade(n)),
+                        normal: n.extend(0.0),
+                    }
+                };
+                b.triangle([vx(0), vx(1), vx(2)]);
+            }
+        }
+        for (_, b) in builders {
+            for m in b.finish() {
+                self.roads.push(self.gpu.as_ref(), m);
+            }
+        }
+    }
+
+    /// The sides of a bridge deck: a fascia under each edge and a railing
+    /// (or, before steel, a stone parapet) along it.
+    fn bridge_sides(&self, b: &mut MeshBuilder, style: &Style, p: [Vec2; 2], side: [Vec2; 2], lift: f32, t: &Terrain) {
+        let half = style.profile().half;
+        let modern = style.surface == opencity_assets::Surface::Asphalt;
+        let deck = self.look.apply(if modern { [0.62, 0.62, 0.60, 1.0] } else { [0.66, 0.61, 0.52, 1.0] });
+        let rail = self.look.apply(if modern { [0.78, 0.79, 0.80, 1.0] } else { [0.70, 0.65, 0.55, 1.0] });
+        for sgn in [1.0, -1.0] {
+            let edge = [p[0] + side[0] * sgn * half, p[1] + side[1] * sgn * half];
+            let y = [deck_height(t, edge[0].x, edge[0].y) + lift, deck_height(t, edge[1].x, edge[1].y) + lift];
+            // Fascia: from the deck down.
+            wall(b, edge, y, [-0.07, 0.0], 0.0, deck, side[0] * sgn);
+            if style.kind != RoadKind::Highway {
+                let inner = [edge[0] - side[0] * sgn * 0.015, edge[1] - side[1] * sgn * 0.015];
+                if modern {
+                    wall(b, inner, y, [0.045, 0.06], 0.008, rail, side[0] * sgn);
+                    posts(b, inner, y, 0.06, 0.25, rail);
+                } else {
+                    wall(b, inner, y, [0.0, 0.05], 0.03, rail, side[0] * sgn);
+                }
+            }
+        }
+    }
+
+    /// Guard rails along a highway's edges and a concrete barrier down
+    /// its middle.
+    fn highway_barriers(&self, b: &mut MeshBuilder, p: [Vec2; 2], side: [Vec2; 2], lift: f32, t: &Terrain) {
+        let half = 0.65 - 0.02;
+        let steel = self.look.apply([0.74, 0.75, 0.77, 1.0]);
+        let concrete = self.look.apply([0.70, 0.70, 0.67, 1.0]);
+        let y = |q: [Vec2; 2]| [deck_height(t, q[0].x, q[0].y) + lift, deck_height(t, q[1].x, q[1].y) + lift];
+        for sgn in [1.0, -1.0] {
+            let edge = [p[0] + side[0] * sgn * half, p[1] + side[1] * sgn * half];
+            wall(b, edge, y(edge), [0.025, 0.045], 0.006, steel, side[0] * sgn);
+            posts(b, edge, y(edge), 0.045, 0.25, steel);
+        }
+        wall(b, p, y(p), [0.0, 0.04], 0.022, concrete, side[0]);
+    }
+
+    /// Light of the street lamps at night: a warm pool under each and a
+    /// glow round its lamp, fading in at dusk. Drawn blended, after the
+    /// scene, for the lamps near the camera.
+    fn draw_lamp_light(&self, camera: &Camera3D) {
+        let a = self.atmosphere.light;
+        let k = ((0.9 - (a.x + a.y + a.z) / 3.0) / 0.3).clamp(0.0, 1.0);
+        if k < 0.02 || self.lamps.is_empty() {
+            return;
+        }
+        const REACH: f32 = 70.0;
+        let fwd = (camera.target - camera.position).normalize_or_zero();
+        let right = fwd.cross(Vec3::Y).normalize_or_zero();
+        let up = right.cross(fwd).normalize_or_zero();
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u16> = Vec::new();
+        let flush = |vertices: &mut Vec<Vertex>, indices: &mut Vec<u16>| {
+            if !vertices.is_empty() {
+                draw_mesh(&Mesh { vertices: std::mem::take(vertices), indices: std::mem::take(indices), texture: None });
+            }
+        };
+        let fan = |vertices: &mut Vec<Vertex>, indices: &mut Vec<u16>, centre: Vec3, u: Vec3, w: Vec3, inner: [u8; 4]| {
+            let base = vertices.len() as u16;
+            vertices.push(Vertex { position: centre, uv: Vec2::ZERO, color: inner, normal: Vec4::ZERO });
+            for i in 0..10 {
+                let ang = i as f32 / 10.0 * std::f32::consts::TAU;
+                vertices.push(Vertex {
+                    position: centre + u * ang.cos() + w * ang.sin(),
+                    uv: Vec2::ZERO,
+                    color: [inner[0], inner[1], inner[2], 0],
+                    normal: Vec4::ZERO,
+                });
+            }
+            for i in 0..10u16 {
+                indices.extend([base, base + 1 + i, base + 1 + (i + 1) % 10]);
+            }
+        };
+        let pool = [255, 214, 140, (90.0 * k) as u8];
+        let glow = [255, 236, 190, (230.0 * k) as u8];
+        for (ground, head) in &self.lamps {
+            if (ground.x - camera.target.x).abs() > REACH || (ground.z - camera.target.z).abs() > REACH {
+                continue;
+            }
+            fan(&mut vertices, &mut indices, *ground + Vec3::Y * 0.045, Vec3::X * 0.32, Vec3::Z * 0.32, pool);
+            fan(&mut vertices, &mut indices, *head - Vec3::Y * 0.02, right * 0.07, up * 0.07, glow);
+            if vertices.len() > 9_000 {
+                flush(&mut vertices, &mut indices);
+            }
+        }
+        flush(&mut vertices, &mut indices);
+    }
+
+    /// Bridge piers under every road tile over water: the skin's model,
+    /// two per tile across the road, stretched from the bed to the deck;
+    /// without one, a dark column.
+    fn build_piers(&mut self, city: &City) {
+        let t = &city.terrain;
         let pier = self.pier_model();
         let mut piers = MeshBuilder::new(Some(pier.as_ref().map_or_else(|| self.white.clone(), |(_, tex)| tex.clone())));
         let grey = |n: Vec3| rgba(self.look.apply([0.42, 0.42, 0.45, 1.0]), shade(n));
@@ -695,6 +1143,7 @@ impl Renderer {
             }
         }
         self.draw_planes(city);
+        self.draw_lamp_light(camera);
         // Translucent water plane, drawn last.
         let (w, l) = (city.width() as f32, city.length() as f32);
         let c = self.look.water;
@@ -917,6 +1366,194 @@ impl Renderer {
             let (x, z) = (w as f32, l as f32);
             gl.geometry(&[v(x, c[0], z), v(x, c[1], z + 1.0), v(x + 1.0, c[2], z + 1.0), v(x + 1.0, c[3], z)], &[0, 1, 2, 0, 2, 3]);
         }
+    }
+}
+
+/// A piece of street furniture to bake: a model under `models/`, where it
+/// stands, which way its front (a lamp's arm) points, and its height in tiles.
+struct Placement {
+    model: String,
+    at: Vec3,
+    facing: Vec2,
+    height: f32,
+    lamp: bool,
+}
+
+impl Placement {
+    fn lamp(model: &str, at: Vec3, facing: Vec2) -> Self {
+        Self { model: model.to_string(), at, facing, height: 0.62, lamp: true }
+    }
+}
+
+/// The points of a line, with one more wherever it crosses a tile edge,
+/// so a road bends with the ground exactly where the ground bends.
+fn split_at_tile_edges(pts: Vec<Vec2>, closed: bool) -> Vec<Vec2> {
+    let n = pts.len();
+    if n < 2 {
+        return pts;
+    }
+    let segs = if closed { n } else { n - 1 };
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..segs {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        out.push(a);
+        let mut cuts: Vec<f32> = Vec::new();
+        for (p, q) in [(a.x, b.x), (a.y, b.y)] {
+            let (lo, hi) = (p.min(q), p.max(q));
+            let mut k = lo.floor() + 1.0;
+            while k < hi {
+                let f = (k - p) / (q - p);
+                if f > 0.02 && f < 0.98 {
+                    cuts.push(f);
+                }
+                k += 1.0;
+            }
+        }
+        cuts.sort_by(f32::total_cmp);
+        out.extend(cuts.into_iter().map(|f| a.lerp(b, f)));
+    }
+    if !closed {
+        out.push(pts[n - 1]);
+    }
+    out
+}
+
+/// Steps from `-half` to `half` every quarter tile, with a step on every
+/// tile edge (at ±0.5) the span crosses, for a centre on a tile's centre.
+fn grid_steps(half: f32) -> Vec<f32> {
+    let mut out = vec![-half];
+    let mut k = (-half * 4.0).floor() + 1.0;
+    while k * 0.25 < half - 1e-3 {
+        if k * 0.25 > -half + 1e-3 {
+            out.push(k * 0.25);
+        }
+        k += 1.0;
+    }
+    out.push(half);
+    out
+}
+
+/// A thin steel strip lying on the road from `ends[0]` to `ends[1]` (a
+/// tram rail through a junction), cut where it crosses tile edges.
+fn rail_strip(b: &mut MeshBuilder, ends: [Vec2; 2], lift: f32, t: &Terrain, colour: [f32; 4]) {
+    let d = (ends[1] - ends[0]).normalize_or_zero();
+    let w = vec2(-d.y, d.x) * 0.006;
+    let len = ends[0].distance(ends[1]);
+    let steps = (len / 0.25).ceil().max(1.0) as usize;
+    let c = rgba(colour, shade(Vec3::Y));
+    let at = |q: Vec2| vec3(q.x, deck_height(t, q.x, q.y) + lift, q.y);
+    let vx = |p: Vec3| Vertex { position: p, uv: Vec2::ZERO, color: c, normal: Vec4::Y };
+    for k in 0..steps {
+        let (a, z) = (ends[0].lerp(ends[1], k as f32 / steps as f32), ends[0].lerp(ends[1], (k + 1) as f32 / steps as f32));
+        b.quad([vx(at(a - w)), vx(at(a + w)), vx(at(z + w)), vx(at(z - w))]);
+    }
+}
+
+/// Each bus stop and the stretch of street of `kind` beside it (a tile in
+/// a straight line, not a junction) where buses pull in.
+fn bus_bays(city: &City, kind: RoadKind) -> Vec<((u32, u32), (u32, u32))> {
+    let mut out = Vec::new();
+    for (stop, s) in city.layer.structures() {
+        if s.code != StructureCode::BusStop {
+            continue;
+        }
+        for d in Direction::ALL {
+            let Some(n) = city.terrain.neighbour(stop.0, stop.1, d) else { continue };
+            let straight = city.layer.structure_at(n.0, n.1).is_some_and(|r| {
+                r.code == StructureCode::Road && r.road == kind && roads::junction(r.connections) == roads::Junction::Straight && {
+                    // The street runs past the stop, not up to it.
+                    let across = if d.delta().0 != 0 { opencity_core::codes::connect::EAST } else { opencity_core::codes::connect::NORTH };
+                    r.connections & across == 0
+                }
+            });
+            if straight {
+                out.push((stop, n));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Lamps light streets, tram streets, paved streets and highways.
+fn lamps_on(style: &Style) -> bool {
+    match style.kind {
+        RoadKind::Highway => true,
+        RoadKind::Street | RoadKind::Tram | RoadKind::PavedStreet => style.surface != opencity_assets::Surface::Earth,
+        _ => false,
+    }
+}
+
+/// Each point of a ribbon with its sideways unit vector. Ends on a tile
+/// edge (where a stretch meets a junction) run square to the edge, so the
+/// stretch meets the junction's arm exactly.
+fn ribbon_frames(pts: &[Vec2], closed: bool) -> Vec<(Vec2, Vec2)> {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let prev = if i > 0 {
+                pts[i - 1]
+            } else if closed {
+                pts[n - 1]
+            } else {
+                pts[i]
+            };
+            let next = if i + 1 < n {
+                pts[i + 1]
+            } else if closed {
+                pts[0]
+            } else {
+                pts[i]
+            };
+            let mut d = (next - prev).normalize_or_zero();
+            if !closed && (i == 0 || i == n - 1) {
+                let q = pts[i];
+                if q.x.fract() == 0.0 && q.y.fract() != 0.0 {
+                    d = vec2(if d.x < 0.0 { -1.0 } else { 1.0 }, 0.0);
+                } else if q.y.fract() == 0.0 && q.x.fract() != 0.0 {
+                    d = vec2(0.0, if d.y < 0.0 { -1.0 } else { 1.0 });
+                }
+            }
+            (pts[i], vec2(-d.y, d.x))
+        })
+        .collect()
+}
+
+/// A thin wall along `edge` (two points on the ground at heights `y`),
+/// from `span[0]` to `span[1]` above them, `thick` across (0: a single
+/// face looking out along `out`), in a flat colour.
+fn wall(b: &mut MeshBuilder, edge: [Vec2; 2], y: [f32; 2], span: [f32; 2], thick: f32, colour: [f32; 4], out: Vec2) {
+    let o = out.normalize_or_zero() * (thick * 0.5);
+    let o3 = vec3(o.x, 0.0, o.y);
+    let p = |k: usize, h: f32| vec3(edge[k].x, y[k] + h, edge[k].y);
+    let vx = |pos: Vec3, n: Vec3| Vertex { position: pos, uv: Vec2::ZERO, color: rgba(colour, shade(n)), normal: n.extend(0.0) };
+    let outward = vec3(out.x, 0.0, out.y).normalize_or_zero();
+    let faces: Vec<(Vec3, Vec3)> = if thick > 0.0 { vec![(o3, outward), (-o3, -outward)] } else { vec![(Vec3::ZERO, outward)] };
+    for (shift, n) in faces {
+        let quad = [p(0, span[0]) + shift, p(0, span[1]) + shift, p(1, span[1]) + shift, p(1, span[0]) + shift];
+        b.quad(quad.map(|q| vx(q, n)));
+        // Both windings, so the face shows from either side.
+        b.quad([quad[3], quad[2], quad[1], quad[0]].map(|q| vx(q, n)));
+    }
+    if thick > 0.0 {
+        b.quad([p(0, span[1]) + o3, p(0, span[1]) - o3, p(1, span[1]) - o3, p(1, span[1]) + o3].map(|q| vx(q, Vec3::Y)));
+    }
+}
+
+/// Posts every `spacing` along `edge`, `height` tall.
+fn posts(b: &mut MeshBuilder, edge: [Vec2; 2], y: [f32; 2], height: f32, spacing: f32, colour: [f32; 4]) {
+    let len = edge[0].distance(edge[1]);
+    let d = (edge[1] - edge[0]).normalize_or_zero();
+    let n = (len / spacing).floor() as usize;
+    for k in 0..=n {
+        let f = (k as f32 * spacing) / len.max(1e-4);
+        if f > 1.0 {
+            break;
+        }
+        let q = edge[0].lerp(edge[1], f);
+        let h = y[0] + (y[1] - y[0]) * f;
+        let w = 0.006;
+        wall(b, [q - d * w, q + d * w], [h, h], [0.0, height], w * 2.0, colour, vec2(-d.y, d.x));
     }
 }
 
@@ -1381,5 +2018,31 @@ pub fn draw_precipitation(around: Vec3, time: f64, rain: bool, amount: f32) {
         let drift = if rain { 0.0 } else { (time as f32 * 0.8 + h(4) * 6.0).sin() * 0.15 };
         let p = vec3(x + drift, y, z);
         draw_line_3d(p, p - vec3(0.0, len, 0.0), colour);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roads_are_cut_where_the_ground_bends() {
+        assert_eq!(grid_steps(0.5), vec![-0.5, -0.25, 0.0, 0.25, 0.5]);
+        assert_eq!(grid_steps(0.65), vec![-0.65, -0.5, -0.25, 0.0, 0.25, 0.5, 0.65]);
+        let pts = split_at_tile_edges(vec![vec2(0.5, 0.5), vec2(2.5, 0.5), vec2(2.5, 1.7)], false);
+        for edge in [vec2(1.0, 0.5), vec2(2.0, 0.5), vec2(2.5, 1.0)] {
+            assert!(pts.iter().any(|p| p.distance(edge) < 1e-5), "{edge:?} missing from {pts:?}");
+        }
+        assert_eq!((pts.first(), pts.last()), (Some(&vec2(0.5, 0.5)), Some(&vec2(2.5, 1.7))));
+    }
+
+    #[test]
+    fn stretches_run_square_into_junctions() {
+        // A bend right after a junction edge: the end still runs square to the edge.
+        let pts = vec![vec2(3.0, 0.5), vec2(2.6, 0.62), vec2(2.4, 0.9)];
+        let frames = ribbon_frames(&pts, false);
+        assert_eq!(frames[0].1, vec2(0.0, -1.0));
+        let (_, mid) = frames[1];
+        assert!(mid.x.abs() > 0.1, "the middle follows the curve");
     }
 }

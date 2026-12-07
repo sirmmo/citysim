@@ -31,6 +31,7 @@ mod regionui;
 mod render;
 #[cfg(not(target_os = "android"))]
 mod research;
+mod roadart;
 mod roads;
 #[cfg(not(target_os = "android"))]
 mod routesui;
@@ -49,6 +50,7 @@ use std::sync::OnceLock;
 use anyhow::{Context, Result};
 use clap::Parser;
 use macroquad::prelude::*;
+use opencity_assets::settings::RoadDetail;
 use opencity_assets::{find_data_dir, Catalog, Settings, Skin};
 use opencity_core::{save, scenario, BuildingLayer, City, Speed, Terrain, Tool};
 
@@ -205,12 +207,57 @@ struct Args {
     /// Use the classic interface made of the original OpenCity artwork.
     #[arg(long)]
     classic_ui: bool,
+    /// Street detail: full (kerbs, markings, lamps, traffic lights, trees),
+    /// simple (no furniture, smaller textures) or classic (OpenCity's road
+    /// pieces). Default: the last choice in View > Streets, else
+    /// `[graphics] roads` in the settings.
+    #[arg(long, value_parser = parse_road_detail)]
+    roads: Option<RoadDetail>,
+    /// Point the camera at this tile, "x,y[,distance[,turn°[,tilt°]]]" (screenshots, docs).
+    #[arg(long, hide = true)]
+    look_at: Option<String>,
+    /// Draw no interface (screenshots, docs).
+    #[arg(long, hide = true)]
+    no_ui: bool,
     /// Size of the interface (1 is the usual; phones pick a larger one by themselves).
     #[arg(long)]
     ui_scale: Option<f32>,
     /// Window size override, e.g. 1280x800.
     #[arg(long, value_parser = parse_size)]
     size: Option<(u32, u32)>,
+}
+
+fn parse_road_detail(s: &str) -> Result<RoadDetail, String> {
+    RoadDetail::from_id(s).ok_or_else(|| "expected full, simple or classic".to_string())
+}
+
+/// Where the street detail chosen in View > Streets is kept: beside the
+/// settings file, or in the browser's storage.
+fn road_detail_file() -> Option<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    return Some(PathBuf::from("street-detail"));
+    #[cfg(not(target_arch = "wasm32"))]
+    Settings::default_path().map(|p| p.with_file_name("street-detail"))
+}
+
+fn remembered_road_detail() -> Option<RoadDetail> {
+    let path = road_detail_file()?;
+    #[cfg(target_arch = "wasm32")]
+    let text = web::storage_read(&path.to_string_lossy()).ok()?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let text = std::fs::read_to_string(&path).ok()?;
+    RoadDetail::from_id(text.trim())
+}
+
+fn remember_road_detail(detail: RoadDetail) {
+    let Some(path) = road_detail_file() else { return };
+    #[cfg(target_arch = "wasm32")]
+    let done = web::storage_write(&path.to_string_lossy(), detail.id());
+    #[cfg(not(target_arch = "wasm32"))]
+    let done = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, detail.id()));
+    if let Err(e) = done {
+        log::warn!("could not remember the street detail: {e}");
+    }
 }
 
 fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -567,6 +614,8 @@ struct Game {
     bake: Option<std::sync::mpsc::Receiver<bake::Outcome>>,
     /// The OpenTactics holding this city is run for (`--holding`).
     holding: Option<HoldingSession>,
+    /// Draw the city only, no interface (`--no-ui`, screenshots).
+    no_ui: bool,
 }
 
 /// A city run for OpenTactics: the link it came from, and the last report.
@@ -1270,6 +1319,10 @@ impl Game {
                 self.day_night = on;
                 self.city.tides = on;
             }
+            Command::SetRoadDetail(detail) => {
+                self.renderer.set_road_detail(detail);
+                remember_road_detail(detail);
+            }
             Command::AddSensor(tile) => {
                 if let Some(gb) = self.city.glassbox.as_mut() {
                     match gb.add_sensor(None, tile) {
@@ -1531,6 +1584,7 @@ impl Game {
                 underground: self.underground,
                 region: self.region.as_ref(),
                 holding,
+                road_detail: self.renderer.road_detail(),
             };
             let mut commands = Vec::new();
             egui_macroquad::ui(|ctx| {
@@ -1810,6 +1864,9 @@ impl Game {
 
         // 2D overlay.
         set_default_camera();
+        if self.no_ui {
+            return true;
+        }
         if egui_on {
             #[cfg(not(target_os = "android"))]
             egui_macroquad::draw();
@@ -1893,6 +1950,12 @@ async fn main() -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     let audio = if audio_on { Audio::load(&catalog, s.settings.audio.volume).await } else { Audio::disabled() };
     let mut renderer = Renderer::new(catalog.clone());
+    // Automated runs (screenshots, benchmarks) ignore the remembered choice.
+    let automated = s.args.screenshot.is_some() || s.args.bench_frames.is_some();
+    // Phones (a small screen) start with simple streets until told otherwise.
+    let small = screen_width().min(screen_height()) / screen_dpi_scale().max(1.0) < 600.0 && !automated;
+    let default_detail = if small && s.settings.graphics.roads == RoadDetail::Full { RoadDetail::Simple } else { s.settings.graphics.roads };
+    renderer.set_road_detail(s.args.roads.or_else(|| (!automated).then(remembered_road_detail).flatten()).unwrap_or(default_detail));
     let ui = Ui::new(&mut renderer);
     log::info!("city {}: {}×{} tiles", city.meta.name.as_deref().unwrap_or("(unnamed)"), city.width(), city.length());
     let skins = Skin::load_all(&data_dir);
@@ -1934,6 +1997,7 @@ async fn main() -> Result<()> {
         #[cfg(not(target_os = "android"))]
         bake: if s.args.no_auto_bake || s.args.screenshot.is_some() || s.args.bench_frames.is_some() { None } else { bake::start(&data_dir, s.args.bake_0ad) },
         holding: None,
+        no_ui: false,
     };
     game.apply_skin();
     game.crossings = game.city.crossings();
@@ -2096,6 +2160,22 @@ async fn main() -> Result<()> {
         game.camera.distance *= 0.75;
         game.camera.pitch = 38f32.to_radians();
     }
+    if let Some(spec) = &s.args.look_at {
+        let v: Vec<f32> = spec.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [x, y, rest @ ..] = v.as_slice() {
+            game.camera.target = macroquad::prelude::vec3(x + 0.5, game.camera.target.y, y + 0.5);
+            if let Some(d) = rest.first() {
+                game.camera.distance = *d;
+            }
+            if let Some(turn) = rest.get(1) {
+                game.camera.yaw = turn.to_radians();
+            }
+            if let Some(tilt) = rest.get(2) {
+                game.camera.pitch = tilt.to_radians();
+            }
+        }
+    }
+    game.no_ui = s.args.no_ui;
     let mut frames = 0;
     let bench_start = get_time();
     loop {

@@ -9,6 +9,10 @@
 //! Each kind of road has its own width and surface: chains stop where the
 //! kind changes, and crossings of kinds without a model (highways, dirt and
 //! paved streets) are drawn as flat patches.
+//!
+//! With the detailed street art (`roadart`), every tile that is not part of
+//! a stretch is a [`Node`]: dead ends (turning heads), T-junctions and
+//! crossroads, each with its junction control ([`Control`]).
 
 use std::collections::HashSet;
 
@@ -68,6 +72,100 @@ pub fn is_ribbon_tile(mask: u8) -> bool {
     matches!(degree(mask), 1 | 2)
 }
 
+/// The shape of a road tile, from its connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Junction {
+    /// No connection: a lone tile.
+    Lone,
+    /// One connection: the end of the road.
+    DeadEnd,
+    /// Two connections in a line.
+    Straight,
+    /// Two connections at right angles.
+    Bend,
+    /// Three connections.
+    Tee,
+    /// Four connections.
+    Cross,
+}
+
+pub fn junction(mask: u8) -> Junction {
+    match degree(mask & 15) {
+        0 => Junction::Lone,
+        1 => Junction::DeadEnd,
+        2 if mask & 5 == 5 || mask & 10 == 10 => Junction::Straight,
+        2 => Junction::Bend,
+        3 => Junction::Tee,
+        _ => Junction::Cross,
+    }
+}
+
+/// What controls the traffic at a junction, and so its road markings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// Nothing: dead ends and stretches.
+    None,
+    /// The stem of a quiet T gives way: a dashed line and a zebra on it.
+    GiveWay,
+    /// A quiet crossroads: stop lines and zebras on every arm.
+    Stop,
+    /// A busy junction: traffic lights, stop lines and zebras on every arm.
+    Signals,
+}
+
+impl Control {
+    /// Every arm is marked (stop lines and zebras), not only the stem.
+    pub fn all_arms(self) -> bool {
+        matches!(self, Control::Stop | Control::Signals)
+    }
+}
+
+/// The control a junction gets: lights where it is busy, else give way
+/// on the stem of a T and stop at crossroads.
+pub fn control(j: Junction, busy: bool) -> Control {
+    match j {
+        Junction::Tee | Junction::Cross if busy => Control::Signals,
+        Junction::Tee => Control::GiveWay,
+        Junction::Cross => Control::Stop,
+        _ => Control::None,
+    }
+}
+
+/// Traffic (as `Structure::traffic`) from which a junction is busy.
+pub const BUSY_TRAFFIC: u8 = 35;
+
+/// Whether a junction is busy enough for traffic lights: much traffic,
+/// or a tram street or a highway meeting it.
+pub fn busy(city: &City, (w, l): (u32, u32)) -> bool {
+    let Some((mask, kind)) = road(city, w, l) else { return false };
+    let traffic = city.layer.structure_at(w, l).map_or(0, |s| s.traffic);
+    let mixed = kind == RoadKind::Tram
+        || Direction::ALL
+            .into_iter()
+            .filter(|d| mask & d.mask() != 0)
+            .any(|d| city.terrain.neighbour(w, l, d).and_then(|n| road(city, n.0, n.1)).is_some_and(|(_, k)| matches!(k, RoadKind::Tram | RoadKind::Highway)));
+    junction(mask) != Junction::Lone && degree(mask) >= 3 && (traffic >= BUSY_TRAFFIC || mixed)
+}
+
+/// A road tile drawn as a whole (detailed art): every tile that is not
+/// part of a stretch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub tile: (u32, u32),
+    pub mask: u8,
+    pub kind: RoadKind,
+    pub junction: Junction,
+}
+
+/// Every node: dead ends, lone tiles, T-junctions and crossroads.
+pub fn nodes(city: &City) -> Vec<Node> {
+    city.layer
+        .structures()
+        .filter(|(_, s)| s.code == StructureCode::Road && degree(s.connections) != 2)
+        .map(|(tile, s)| Node { tile, mask: s.connections, kind: s.road, junction: junction(s.connections) })
+        .collect()
+}
+
 fn edge_mid(w: u32, l: u32, d: Direction) -> P {
     let (dx, dl) = d.delta();
     [w as f32 + 0.5 + dx as f32 * 0.5, l as f32 + 0.5 + dl as f32 * 0.5]
@@ -77,8 +175,18 @@ fn centre(w: u32, l: u32) -> P {
     [w as f32 + 0.5, l as f32 + 0.5]
 }
 
-/// Centre lines of every ribbon.
+/// Centre lines of every ribbon (dead ends included).
 pub fn centre_lines(city: &City) -> Vec<Line> {
+    centre_lines_with(city, is_ribbon_tile)
+}
+
+/// Centre lines of the stretches between [`nodes`]: dead ends are nodes
+/// (turning heads), so ribbons end on their edges.
+pub fn stretches(city: &City) -> Vec<Line> {
+    centre_lines_with(city, |m| degree(m) == 2)
+}
+
+fn centre_lines_with(city: &City, is_ribbon_tile: fn(u8) -> bool) -> Vec<Line> {
     let mut seen: HashSet<(u32, u32)> = HashSet::new();
     let mut lines = Vec::new();
     let tiles: Vec<((u32, u32), u8, RoadKind)> =
@@ -98,9 +206,9 @@ pub fn centre_lines(city: &City) -> Vec<Line> {
         }
         // Walk forward from (w, l), first in one direction, then prepend the other.
         let dirs: Vec<Direction> = Direction::ALL.into_iter().filter(|d| mask & d.mask() != 0).collect();
-        let mut forward = walk(city, (w, l), kind, dirs.first().copied(), &mut seen);
+        let mut forward = walk(city, (w, l), kind, dirs.first().copied(), &mut seen, is_ribbon_tile);
         let backward = match dirs.get(1) {
-            Some(d) if !forward.closed => walk(city, (w, l), kind, Some(*d), &mut seen),
+            Some(d) if !forward.closed => walk(city, (w, l), kind, Some(*d), &mut seen, is_ribbon_tile),
             _ => Walk::default(),
         };
         let mut pts: Vec<P> = backward.points.into_iter().rev().collect();
@@ -123,7 +231,7 @@ struct Walk {
 
 /// Follows ribbon tiles of `kind` from `start` leaving in `first`; ends at
 /// an edge midpoint when it meets a junction or another kind.
-fn walk(city: &City, start: (u32, u32), kind: RoadKind, first: Option<Direction>, seen: &mut HashSet<(u32, u32)>) -> Walk {
+fn walk(city: &City, start: (u32, u32), kind: RoadKind, first: Option<Direction>, seen: &mut HashSet<(u32, u32)>, is_ribbon_tile: fn(u8) -> bool) -> Walk {
     let mut out = Walk::default();
     let mut cur = start;
     let mut from: Option<Direction> = None;
@@ -334,6 +442,50 @@ mod tests {
         }
         assert!(lines.iter().any(|l| [[6.5, 5.0], [6.0, 5.5], [7.0, 5.5], [6.5, 6.0]].iter().any(|p| l.points.contains(p))));
         assert!(patches(&c).is_empty(), "street crossings use models");
+    }
+
+    #[test]
+    fn junctions_are_classified_by_their_connections() {
+        use opencity_core::codes::connect::{EAST, NORTH, SOUTH, WEST};
+        assert_eq!(junction(0), Junction::Lone);
+        assert_eq!(junction(SOUTH), Junction::DeadEnd);
+        assert_eq!(junction(NORTH | SOUTH), Junction::Straight);
+        assert_eq!(junction(EAST | WEST), Junction::Straight);
+        assert_eq!(junction(NORTH | EAST), Junction::Bend);
+        assert_eq!(junction(NORTH | EAST | SOUTH), Junction::Tee);
+        assert_eq!(junction(15), Junction::Cross);
+        assert_eq!(control(Junction::Tee, false), Control::GiveWay);
+        assert_eq!(control(Junction::Cross, false), Control::Stop);
+        assert_eq!(control(Junction::Cross, true), Control::Signals);
+        assert_eq!(control(Junction::DeadEnd, true), Control::None);
+        assert!(Control::Signals.all_arms() && Control::Stop.all_arms() && !Control::GiveWay.all_arms());
+    }
+
+    #[test]
+    fn stretches_end_at_junctions_and_dead_ends() {
+        let mut c = City::new(Terrain::flat(20, 20), None, Footprints::builtin(), 1);
+        c.apply_tool(Tool::Road, (2, 5), (10, 5)).unwrap(); // dead ends at 2 and 10
+        c.apply_tool(Tool::Road, (6, 5), (6, 12)).unwrap(); // T at (6,5), dead end at (6,12)
+        let n = nodes(&c);
+        let at = |t: (u32, u32)| n.iter().find(|x| x.tile == t).map(|x| x.junction);
+        assert_eq!(at((6, 5)), Some(Junction::Tee));
+        assert_eq!(at((2, 5)), Some(Junction::DeadEnd));
+        assert_eq!(at((6, 12)), Some(Junction::DeadEnd));
+        assert_eq!(n.len(), 4);
+        // Stretches run edge to edge between them.
+        let lines = stretches(&c);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        for l in &lines {
+            for p in [l.points[0], *l.points.last().unwrap()] {
+                assert!(p[0].fract() == 0.0 || p[1].fract() == 0.0, "{p:?} is not on a tile edge");
+            }
+        }
+        // A tram street meeting a street makes the junction busy.
+        assert!(!busy(&c, (6, 5)));
+        let _ = c.apply_tool(Tool::TramLine, (6, 6), (6, 12));
+        if c.layer.structure_at(6, 6).is_some_and(|s| s.road == RoadKind::Tram) {
+            assert!(busy(&c, (6, 5)));
+        }
     }
 
     #[test]
