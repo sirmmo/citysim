@@ -1135,6 +1135,8 @@ life = [45, 68]
 births = 0.04
 turnover = 0.05
 newcomers = 10
+follow = 0.5               # newcomers bring half the town's own schooling, when higher
+study = 0.35               # adults close this share a year of the gap to what the colleges teach
 schooling = "education"
 care = "health"
 air = { pollution = 25 }

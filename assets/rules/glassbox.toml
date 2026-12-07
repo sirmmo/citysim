@@ -1699,7 +1699,7 @@ share = 0.35
 requires = { "people.schooling" = { min = 15 } }
 desirability.residential = { base = 0.55, land_value = 0.35, waterside = 0.1, pollution = -0.5, "AirQuality.pm10" = -0.15, "Noise.level" = -0.15, crime = -0.3, "people.commute" = -0.35, education = 0.1 }
 desirability.commercial = { base = 0.3, customers = 0.45, workforce = 0.25, land_value = 0.15, crime = -0.2 }
-desirability.industrial = { base = 0.3, workforce = 0.5, pollution = -0.15, crime = -0.1 }
+desirability.industrial = { base = 0.35, workforce = 0.5, pollution = -0.15, crime = -0.1, "people.schooling" = 0.15 }
 
 [[class]]
 id = "high"
@@ -1724,8 +1724,8 @@ desirability.industrial = { base = 0.1, workforce = 0.45, land_value = 0.2, poll
 id = "recreation"
 name = "Parks and recreation"
 zones = ["residential"]
-base = 2500
-lifts = { park = 400, stadium = 3000, amusement_park = 2500, observation_tower = 600, wetland = 150, botanical_garden = 2500 }
+base = 2000
+lifts = { park = 300, stadium = 3000, amusement_park = 2500, observation_tower = 600, wetland = 150, botanical_garden = 2500 }
 advice = "Residents want somewhere to go: build parks, a stadium or an amusement park."
 
 [[cap]]
@@ -1742,7 +1742,8 @@ id = "business"
 name = "Business links"
 zones = ["commercial"]
 base = 1000
-lifts = { airport = 2500, station = 300, harbour = 200, opera_house = 400, museum = 150, modern_art_museum = 300, observation_tower = 300, stadium = 300, convention_centre = 2000 }
+branches_base = 300           # holding the offices alone (with kinds of business)
+lifts = { airport = 2500, station = 400, harbour = 200, opera_house = 400, museum = 150, modern_art_museum = 300, observation_tower = 300, stadium = 300, convention_centre = 2000 }
 advice = "Offices and shops want visitors and a name: an airport, a railway station, landmarks and museums."
 # With kinds of industry and business it holds the offices alone (the
 # shops have their customers); without them, all commerce.
@@ -1752,8 +1753,8 @@ branches = ["offices"]
 id = "freight"
 name = "Freight"
 zones = ["industrial"]
-base = 1500
-lifts = { seaport = 3000, station = 500, harbour = 400, airport = 600 }
+base = 1000
+lifts = { seaport = 3000, station = 600, harbour = 400, airport = 800 }
 advice = "Industry must ship what it makes: build a seaport, a railway station or a harbour."
 # With kinds of industry it holds what ships by the lorryload: farms,
 # dirty industry and manufacturing (high-tech sends its parts by air).
@@ -1763,8 +1764,8 @@ branches = ["agriculture", "heavy", "manufacturing"]
 id = "neighbours"
 name = "Neighbour connections"
 zones = ["residential", "commercial", "industrial"]
-base = 2500
-connections = 2000
+base = 2000
+connections = 1500
 advice = "Connect the city to its neighbours: run a road or a railway off the edge of the map."
 
 # ---------------------------------------------------------------- commute
@@ -1795,6 +1796,8 @@ life = [62, 86]
 births = 0.025
 turnover = 0.06
 newcomers = 30
+follow = 0.6               # newcomers bring this share of the city's own schooling, when higher
+study = 0.4                # adults close this share a year of the gap to what the colleges teach
 schooling = "education"
 care = "health"
 air = { pollution = 20, "AirQuality.pm10" = 15 }
@@ -1868,7 +1871,7 @@ graphic = 44
 produce = { goods = 1, taxes = 0.15, ideas = 0.5 }
 needs = { workers = 4, power = 3, car = 1 }
 sends = ["goods"]
-requires = { pollution = { max = 15 }, "people.schooling" = { min = 30 } }
+requires = { pollution = { max = 15 }, "people.schooling" = { min = 35 } }
 
 [[unit]]
 id = "electronics_plant"
@@ -1878,7 +1881,7 @@ graphic = 45
 produce = { goods = 8, taxes = 0.45, ideas = 1 }
 needs = { workers = 12, power = 10, water = 6, car = 5, sewage = 3 }
 sends = ["goods"]
-requires = { pollution = { max = 12 }, "people.schooling" = { min = 35 } }
+requires = { pollution = { max = 12 }, "people.schooling" = { min = 40 } }
 
 [[unit]]
 id = "research_park"
@@ -1889,7 +1892,7 @@ produce = { goods = 12, taxes = 0.9, ideas = 3, research = 4 }
 needs = { workers = 24, power = 18, water = 10, car = 10, waste = 4, sewage = 5 }
 sends = ["goods"]
 emits = { land_value = { amount = 2.0, radius = 4 } }
-requires = { pollution = { max = 10 }, "people.schooling" = { min = 40 } }
+requires = { pollution = { max = 10 }, "people.schooling" = { min = 45 } }
 fire_risk = 0.8
 
 # Offices: business, the middle classes and the well-off.
@@ -1961,7 +1964,8 @@ zone = "industrial"
 share = 0.45
 units = [["workshop_1"], ["factory_1", "factory_3"], ["plant_1", "plant_2"]]
 demand = [{ resource = "workers", from = "undelivered", class = "low", weight = 0.3 }, { resource = "goods", from = "unmet", weight = 0.2 }]
-desirability = { base = 0.55, workforce = 0.3, land_value = -0.3, "people.schooling" = -0.25 }
+desirability = { base = 0.55, workforce = 0.3, land_value = -0.3, "people.schooling" = -0.4 }
+requires = { "people.schooling" = { max = 50 } }    # labourers are short where people are schooled
 classes = ["low", "middle"]
 fire_risk = 1.8
 
@@ -1974,7 +1978,7 @@ zone = "industrial"
 share = 0.3
 units = [["workshop_2", "workshop_3"], ["factory_2", "assembly_plant"], ["assembly_plant", "plant_3"]]
 demand = [{ resource = "workers", from = "undelivered", class = "middle", weight = 0.25 }]
-desirability = { base = 0.45, workforce = 0.45, pollution = -0.15, "people.schooling" = 0.1 }
+desirability = { base = 0.45, workforce = 0.4, pollution = -0.1, "people.schooling" = -0.2 }
 requires = { "people.schooling" = { min = 15 } }
 classes = ["low", "middle"]
 replaces = ["heavy"]
@@ -1986,11 +1990,11 @@ name = "High-tech"
 description = "Software studios, electronics plants and research parks: clean, and only where the people are schooled and the air is clear."
 colour = [0.35, 0.8, 1.0]
 zone = "industrial"
-share = 0.1
+share = 0.2
 units = [["software_studio"], ["software_studio", "electronics_plant"], ["electronics_plant", "research_park"]]
 demand = [{ resource = "workers", from = "undelivered", class = "high", weight = 0.4 }, { resource = "workers", from = "undelivered", class = "middle", weight = 0.1 }]
-desirability = { base = 0.15, "people.schooling" = 0.6, pollution = -0.7, "AirQuality.pm10" = -0.2, land_value = 0.25, workforce = 0.3, crime = -0.2 }
-requires = { "people.schooling" = { min = 30 }, pollution = { max = 18 } }
+desirability = { base = 0.3, "people.schooling" = 0.8, pollution = -0.6, "AirQuality.pm10" = -0.2, land_value = 0.2, workforce = 0.25, crime = -0.2 }
+requires = { "people.schooling" = { min = 35 }, pollution = { max = 18 } }
 classes = ["middle", "high"]
 replaces = ["heavy", "manufacturing"]
 fire_risk = 0.8
@@ -2084,7 +2088,7 @@ id = "university"
 name = "University charter"
 description = "The state grants the city a university: research, and schooling for the grown-ups."
 unit = "university"
-population = 5000
+population = 4000
 schooling = 30
 buildings = { high_school = 1 }
 cost = 10000
@@ -2352,6 +2356,7 @@ mains = 0.04
 mains_resource = "water"
 leaks = 0.4
 renew = 3
+warn = 0.75                # the news and the advice warn at 75%, then 50% and 25%
 
 # ---------------------------------------------------------------- historic preservation
 # A home, shop or works marked historic (its inspector) is never
