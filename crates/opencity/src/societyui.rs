@@ -26,6 +26,13 @@ pub fn describe(name: &str) -> &'static str {
         "caps" => "Each zone's demand stops at a cap until amenities lift it: parks for homes, an airport and landmarks for business, a seaport and freight for industry, roads to the neighbours for all.",
         "commute" => "Every home's commute is timed along its workers' trips, with traffic. Long commutes put people off; they walk when it is quicker than driving.",
         "cohorts" => "The people grow up, grow old, are born and die. Schools teach within their places, hospitals care, dirty air harms. Educated people make the better classes; healthy ones work more.",
+        "branches" => "Industry and commerce come in kinds: farms, dirty industry, manufacturing and high-tech; shops and offices. Each has its own demand, land and workers; high-tech takes over from dirty industry as schooling rises and the air clears.",
+        "deals" => "In a region, sell power, water and rubbish disposal to a neighbour, or buy them, monthly, through a crossing of the border. Fall short and pay a penalty.",
+        "rewards" => "Buildings the city earns by how it does (a statue, a residence, a courthouse, a university), and business deals offered by events: money every month for something nobody wants next door.",
+        "jails" => "Police stations hold the criminals they catch; full jails make the police less effective. A courthouse or a prison adds cells.",
+        "fire" => "Every building runs its own risk of fire, by its age, its size, its kind and the fire coverage it has: fires start where the risk is.",
+        "ageing" => "Power plants, pumps and works wear and make less; refurbish or replace them. The water mains wear too, and leak.",
+        "preservation" => "Mark a building historic: it is never redeveloped, and the land around it is worth more.",
         _ => "",
     }
 }
@@ -53,6 +60,7 @@ pub fn window(ctx: &egui::Context, open: &mut bool, city: &City, out: &mut Vec<C
             return;
         };
         ui.label(RichText::new("What this city plays with. Each can be switched on or off at any time; the save keeps the choice.").small());
+        ui.label(RichText::new("Deals with the neighbours need a region (File > Regions).").small().color(Color32::GRAY));
         ui.add_space(4.0);
         let mut m = gb.mechanics;
         if checkboxes(ui, &mut m, rules.supports()) {
@@ -62,7 +70,7 @@ pub fn window(ctx: &egui::Context, open: &mut bool, city: &City, out: &mut Vec<C
         if rules.supports().is_off() {
             ui.label(RichText::new("These rules describe none of them.").color(Color32::GRAY));
         }
-        ui.label(RichText::new("Cities saved before these mechanics existed open with them off, and play as they always did.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Cities saved before a mechanic existed open with it off, and play as they always did.").small().color(Color32::GRAY));
     });
 }
 

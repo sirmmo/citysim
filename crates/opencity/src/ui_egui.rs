@@ -123,6 +123,22 @@ pub enum Command {
     TryRules(Arc<Ruleset>),
     /// Write a rules set's files from the rules editor.
     SaveRules(opencity_assets::rules::Sources),
+    /// Place the building of an earned reward or a signed business deal
+    /// (by id): the Landmark tool.
+    PickLandmark(String),
+    /// End a business deal early (by id).
+    EndDeal(String),
+    /// Mark the building at a tile historic, or no longer.
+    SetHistoric((u32, u32), bool),
+    /// Refurbish the worn utility at a tile.
+    Refurbish((u32, u32)),
+    /// Renew the water mains.
+    RenewMains,
+    /// An offer, acceptance, refusal or cancellation of a deal with a neighbour.
+    Deal(crate::businessui::DealCmd),
+    /// Follow a resident of a home (its origin tile, and which of its
+    /// people), or stop.
+    Follow(Option<((u32, u32), u32)>),
     /// Make the report link of the holding and copy it.
     HoldingReport,
     /// Copy the report link again.
@@ -191,6 +207,11 @@ pub struct EguiUi {
     /// Mechanics for the new city (GlassBox rules only): all by default.
     new_mechanics: opencity_core::society::Mechanics,
     show_mechanics: bool,
+    show_rewards: bool,
+    show_deals: bool,
+    deal_form: crate::businessui::DealForm,
+    /// The resident followed, if any.
+    pub follow: Option<crate::residentui::Follow>,
     path: String,
     import_date: String,
     import_rules: String,
@@ -430,6 +451,10 @@ impl EguiUi {
             new_builder: false,
             new_mechanics: opencity_core::society::Mechanics::ALL,
             show_mechanics: false,
+            show_rewards: false,
+            show_deals: false,
+            deal_form: Default::default(),
+            follow: None,
             path: String::new(),
             import_date: String::new(),
             import_rules: String::new(),
@@ -571,6 +596,14 @@ impl EguiUi {
         self.show_mechanics = true;
     }
 
+    pub fn open_rewards(&mut self) {
+        self.show_rewards = true;
+    }
+
+    pub fn open_deals(&mut self) {
+        self.show_deals = true;
+    }
+
     pub fn open_policies(&mut self) {
         self.show_policies = true;
     }
@@ -651,6 +684,13 @@ impl EguiUi {
         if self.show_mechanics {
             crate::societyui::window(ctx, &mut self.show_mechanics, view.city, &mut out);
         }
+        if self.show_rewards {
+            crate::businessui::rewards_window(ctx, &mut self.show_rewards, view.city, &mut out);
+        }
+        if let (true, Some(r)) = (self.show_deals, view.region) {
+            crate::businessui::deals_window(ctx, &mut self.show_deals, r, view.city, &mut self.deal_form, &mut out);
+        }
+        crate::residentui::window(ctx, &mut self.follow, view.city, &mut out);
         if self.rules_editor.open {
             let ids: Vec<String> = view.rulesets.iter().map(|r| r.id.clone()).collect();
             let current = view.city.rules().map(|r| r.id.clone());
@@ -1288,9 +1328,31 @@ impl EguiUi {
                             self.show_policies = !self.show_policies;
                         }
                         if !rules.supports().is_off()
-                            && ui.button("⚙ Mechanics").on_hover_text("Wealth classes, demand caps, commute times, education and health: on or off").clicked()
+                            && ui
+                                .button("⚙ Mechanics")
+                                .on_hover_text(
+                                    "Classes, caps, commutes, the people, kinds of business, deals, rewards, jails, fire, wear, preservation: on or off",
+                                )
+                                .clicked()
                         {
                             self.show_mechanics = !self.show_mechanics;
+                        }
+                        if gb.on(rules).rewards {
+                            let earned = view.city.rewards().iter().filter(|p| p.earned && p.built < p.limit).count();
+                            let label = if earned > 0 { format!("🏆 Rewards ({earned})") } else { "🏆 Rewards".to_string() };
+                            if ui
+                                .button(label)
+                                .on_hover_text("Rewards and business deals: what the city has earned, what is close, the deals it signed")
+                                .clicked()
+                            {
+                                self.show_rewards = !self.show_rewards;
+                            }
+                        }
+                        if view.region.is_some()
+                            && gb.on(rules).deals
+                            && ui.button("🤝 Deals").on_hover_text("Power, water and rubbish with the neighbours").clicked()
+                        {
+                            self.show_deals = !self.show_deals;
                         }
                         if view.city.goals.is_some() && ui.button("🎯 Goals").on_hover_text("The scenario's goals and how they are going").clicked() {
                             self.show_goals = !self.show_goals;
@@ -1347,8 +1409,15 @@ impl EguiUi {
                             ui.add(egui::ProgressBar::new((d / max).clamp(0.0, 1.0)).desired_height(6.0));
                         }
                     });
+                    if gb.on(rules).branches && !rules.branches.is_empty() {
+                        part(ui, "Kinds of industry and business", true, &mut |ui| crate::businessui::kinds_demand(ui, gb, rules));
+                    }
                     if gb.on(rules).classes {
                         part(ui, "Classes", true, &mut |ui| crate::societyui::classes(ui, gb, rules));
+                    }
+                    let on = gb.on(rules);
+                    if on.jails || on.fire || on.ageing || on.preservation {
+                        part(ui, "Jails, fire and wear", tall, &mut |ui| crate::businessui::upkeep(ui, city, gb, rules, out));
                     }
                     if gb.on(rules).cohorts || gb.on(rules).commute {
                         part(ui, "Ages, schooling, health", true, &mut |ui| crate::societyui::people(ui, gb, rules));
@@ -1532,6 +1601,7 @@ impl EguiUi {
                     if let (Some(gb), Some(rules), Some(u)) = (&city.glassbox, rules, s.unit) {
                         unit_details(ui, city, gb, rules, u as usize, origin);
                         crate::societyui::unit(ui, city, gb, rules, origin);
+                        crate::businessui::unit(ui, city, gb, rules, origin, out);
                         crate::network::unit_links(ui, city, gb, rules, origin, out);
                     } else if !s.code.is_path() {
                         ui.label(format!("Level {}", info.level));

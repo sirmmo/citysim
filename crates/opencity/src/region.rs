@@ -230,6 +230,16 @@ impl Joining {
 
 #[cfg(target_arch = "wasm32")]
 impl RegionSession {
+    /// Sends a deal action (see `opencity_core::deals`), then asks for the
+    /// region again: the answer comes with the next pull.
+    pub fn deal(&mut self, mut action: serde_json::Value) -> Result<()> {
+        let Some(r) = &self.remote else { return Ok(()) };
+        action["token"] = serde_json::json!(r.token);
+        let request = crate::web::http_start("POST", &format!("{}/deal", r.url), &action.to_string());
+        self.pending.push(Pending { request, pull: false });
+        self.pull()
+    }
+
     /// Asks for the latest summaries of every town (one request at a time).
     pub fn pull(&mut self) -> Result<()> {
         let Some(r) = &self.remote else { return Ok(()) };
@@ -295,6 +305,9 @@ impl Joining {
 
 #[cfg(target_os = "android")]
 impl RegionSession {
+    pub fn deal(&mut self, _action: serde_json::Value) -> Result<()> {
+        Ok(())
+    }
     pub fn pull(&mut self) -> Result<()> {
         Ok(())
     }
@@ -325,6 +338,23 @@ impl Joining {
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 impl RegionSession {
+    /// Sends a deal action to the region server (see `opencity_core::deals`)
+    /// and takes in the region as it now stands.
+    pub fn deal(&mut self, mut action: serde_json::Value) -> Result<()> {
+        let Some(r) = &self.remote else { return Ok(()) };
+        action["token"] = serde_json::json!(r.token);
+        let sent = ureq::post(&format!("{}/deal", r.url))
+            .timeout(std::time::Duration::from_secs(5))
+            .set("Content-Type", "application/json")
+            .send_string(&action.to_string());
+        if let Err(ureq::Error::Status(_, resp)) = sent {
+            let reply: serde_json::Value = serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default();
+            anyhow::bail!("{}", reply["error"].as_str().unwrap_or("the server refused"));
+        }
+        sent?;
+        self.pull()
+    }
+
     /// Fetches the latest summaries of every town.
     pub fn pull(&mut self) -> Result<()> {
         let Some(r) = &self.remote else { return Ok(()) };

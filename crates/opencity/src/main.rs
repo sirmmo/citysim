@@ -7,6 +7,8 @@ mod audio;
 mod bake;
 #[cfg(not(target_os = "android"))]
 mod budget;
+#[cfg(not(target_os = "android"))]
+mod businessui;
 mod camera;
 #[cfg(not(target_os = "android"))]
 mod districtsui;
@@ -31,6 +33,8 @@ mod regionui;
 mod render;
 #[cfg(not(target_os = "android"))]
 mod research;
+#[cfg(not(target_os = "android"))]
+mod residentui;
 mod roadart;
 mod roads;
 #[cfg(not(target_os = "android"))]
@@ -150,6 +154,15 @@ struct Args {
     /// Open the mechanics window (screenshots, docs).
     #[arg(long, hide = true)]
     show_mechanics: bool,
+    /// Open the Rewards and deals window (screenshots, docs).
+    #[arg(long, hide = true)]
+    show_rewards: bool,
+    /// Open the window of deals with the neighbours (screenshots, docs).
+    #[arg(long, hide = true)]
+    show_deals: bool,
+    /// Follow a resident of the home at this tile, "x,y" (screenshots, docs).
+    #[arg(long, hide = true)]
+    follow: Option<String>,
     /// Mechanics to play with: all (a new city's default), none, or a list
     /// of classes, caps, commute, cohorts. A loaded city keeps its own
     /// unless this is given.
@@ -572,6 +585,9 @@ fn tool_key() -> Option<Action> {
     keys.iter().find(|(k, _)| is_key_pressed(*k)).map(|(_, a)| *a)
 }
 
+/// The way of a resident followed: from, to, and the streets between.
+type FollowPath = ((u32, u32), (u32, u32), Vec<(u32, u32)>);
+
 struct Game {
     city: City,
     /// Catalog with the active skin's models.
@@ -617,6 +633,8 @@ struct Game {
     pack: Option<opencity_assets::pack::Pack>,
     /// The city's border crossings as last seen, to notice new ones.
     crossings: Vec<opencity_core::region::Crossing>,
+    /// The way of the resident followed: (from, to, the streets between).
+    follow_path: Option<FollowPath>,
     #[cfg(not(target_os = "android"))]
     egui: Option<ui_egui::EguiUi>,
     /// Background 0 A.D. art installation, if running.
@@ -907,6 +925,9 @@ impl Game {
                 if !founded {
                     self.region_store();
                 }
+                if let Some(r) = self.region.as_ref() {
+                    self.city.apply_contracts(&r.region, slot);
+                }
                 self.say(if founded { format!("Opened {name}") } else { format!("Founded {name}") });
                 // After the greeting, so news of a crossing is what shows.
                 self.region_link();
@@ -1001,8 +1022,79 @@ impl Game {
         self.city.apply_trade(&r.deals);
         self.city.apply_culture(&r.region.culture_for(slot));
         self.city.apply_joint(&r.region.joint_for(slot));
+        // Deals with the neighbours: this town's side of the month, then
+        // offers from towns nobody plays.
+        if self.city.deals_on() {
+            let reports: Vec<(u32, f32)> = self
+                .city
+                .settle_deals(&mut r.region, slot)
+                .iter()
+                .filter(|x| r.region.contracts.iter().any(|c| c.id == x.id && c.seller == slot))
+                .map(|x| (x.id, x.share))
+                .collect();
+            if r.remote.is_some() {
+                for (id, share) in reports {
+                    let _ = r.deal(serde_json::json!({ "action": "report", "id": id, "delivered": share }));
+                }
+                let _ = r.deal(serde_json::json!({ "action": "collect" }));
+            } else if let Some(rules) = self.city.rules().cloned() {
+                let ticks = self.city.ticks_a_month();
+                let n = r.region.neighbour_offers(&rules, slot, &self.city, ticks).len();
+                if n > 0 {
+                    self.city.messages.push("A neighbouring town offers a deal: see 🤝 Deals.".into());
+                }
+                let _ = r.write();
+            }
+        }
         // Crossings a neighbour built toward us since (over the network).
         self.region_link();
+    }
+
+    /// An offer, acceptance, refusal or cancellation of a deal with a
+    /// neighbour: in the region file, or on the region server.
+    #[cfg(not(target_os = "android"))]
+    fn region_deal(&mut self, d: businessui::DealCmd) {
+        use businessui::DealCmd;
+        let Some(rules) = self.city.rules().cloned() else { return };
+        let Some(r) = self.region.as_mut() else { return };
+        let Some(slot) = r.slot else { return };
+        let ticks = self.city.ticks_a_month();
+        let said: Result<String, String> = if r.remote.is_some() {
+            let body = match &d {
+                DealCmd::Offer { to, resource, amount, fee, months, sells } => serde_json::json!({
+                    "action": "offer", "to": to, "resource": resource, "amount": amount, "fee": fee, "months": months, "sells": sells, "ticks_a_month": ticks,
+                }),
+                DealCmd::Accept(id) => serde_json::json!({ "action": "accept", "id": id }),
+                DealCmd::Decline(id) => serde_json::json!({ "action": "decline", "id": id }),
+                DealCmd::Cancel(id) => serde_json::json!({ "action": "cancel", "id": id }),
+            };
+            r.deal(body).map(|_| "Sent to the region server".to_string()).map_err(|e| e.to_string())
+        } else {
+            match d {
+                DealCmd::Offer { to, resource, amount, fee, months, sells } => {
+                    r.region.offer(&rules, slot, to, &resource, amount, fee, months, sells).map(|id| match r.region.consider(&rules, id, ticks) {
+                        opencity_core::deals::Answer::Accepted => "Accepted: the deal runs from now".to_string(),
+                        opencity_core::deals::Answer::Declined(why) => format!("Declined: {why}"),
+                        opencity_core::deals::Answer::Waiting => "Offered: waiting for an answer".to_string(),
+                    })
+                }
+                DealCmd::Accept(id) => r.region.accept(id, slot).map(|_| "Deal accepted".to_string()),
+                DealCmd::Decline(id) => r.region.decline(id, slot).map(|_| "Deal declined".to_string()),
+                DealCmd::Cancel(id) => r.region.cancel(&rules, id, slot).map(|fee| {
+                    let partner =
+                        r.region.contracts.iter().find(|c| c.id == id).and_then(|c| r.region.city(c.partner(slot))).map(|c| c.name.clone()).unwrap_or_default();
+                    self.city.pay_break_fee(fee, &partner);
+                    format!("Cancelled: ${fee} paid")
+                }),
+            }
+        };
+        if let Some(r) = self.region.as_mut() {
+            let _ = r.write();
+            self.city.apply_contracts(&r.region, slot);
+        }
+        match said {
+            Ok(m) | Err(m) => self.say(m),
+        }
     }
 
     fn set_city(&mut self, mut city: City) {
@@ -1310,6 +1402,36 @@ impl Game {
                 if let Some(o) = self.city.layer.origin_of(tile.0, tile.1) {
                     self.camera.target = flows::unit_centre(&self.city, o);
                 }
+            }
+            Command::PickLandmark(id) => {
+                self.city.landmark = Some(id.clone());
+                self.active = Some(Action::Tool(Some(Tool::Landmark)));
+                let name = self.city.landmark_for(&id).and_then(|(u, _)| self.city.rules().and_then(|r| r.unit(&u).map(|i| r.units[i].name.clone())));
+                self.say(format!("Click where the {} should stand", name.unwrap_or(id).to_lowercase()));
+            }
+            Command::EndDeal(id) => match self.city.end_deal(&id) {
+                Ok(m) => self.say(m),
+                Err(e) => self.say(e),
+            },
+            Command::SetHistoric(at, on) => match self.city.set_historic(at.0, at.1, on) {
+                Ok(cost) if on => self.say(format!("Marked historic (${cost})")),
+                Ok(_) => self.say("No longer historic"),
+                Err(e) => self.say(e),
+            },
+            Command::Refurbish(at) => match self.city.refurbish(at.0, at.1) {
+                Ok(cost) => self.say(format!("Refurbished for ${cost}")),
+                Err(e) => self.say(e),
+            },
+            Command::RenewMains => match self.city.renew_mains() {
+                Ok(cost) => self.say(format!("The mains are renewed (${cost})")),
+                Err(e) => self.say(e),
+            },
+            Command::Deal(d) => self.region_deal(d),
+            Command::Follow(f) => {
+                if let Some(ui) = self.egui.as_mut() {
+                    ui.follow = f.map(|(home, n)| residentui::Follow { home, n });
+                }
+                self.follow_path = None;
             }
             Command::HoldingReport => self.holding_report(),
             Command::HoldingCopy => {
@@ -1791,7 +1913,14 @@ impl Game {
                 // Underground, the bulldozer digs up pipes and leaves the surface.
                 let done = if tool == Tool::Destroy && self.underground_view() { self.city.dig_up(start, end) } else { self.city.apply_tool(tool, start, end) };
                 match done {
-                    Ok(o) => self.audio.play(o.sound),
+                    Ok(o) => {
+                        self.audio.play(o.sound);
+                        // A landmark is placed once.
+                        if tool == Tool::Landmark {
+                            self.active = None;
+                            self.city.landmark = None;
+                        }
+                    }
                     Err(e) => self.say(e.to_string()),
                 }
             }
@@ -1852,11 +1981,19 @@ impl Game {
         phase(2, t);
         if let (Some(li), Some(gb), Some(rules)) = (self.overlay, &self.city.glassbox, self.city.rules()) {
             // A map layer of the rules, or one of the society maps after them.
-            if let Some(opencity_core::society::Overlay { colour: c, min, max, values, zoned }) = gb.overlay(rules, li) {
+            if let Some(opencity_core::society::Overlay { colour: c, min, max, values, zoned, palette }) = gb.overlay(rules, li) {
                 let w = self.city.width();
                 for l in 0..self.city.length() {
                     for x in 0..w {
                         if zoned && !self.city.layer.structure_at(x, l).is_some_and(|s| s.code.is_zone()) {
+                            continue;
+                        }
+                        // A map of categories: each in its colour.
+                        if !palette.is_empty() {
+                            let k = values.get((l * w + x) as usize).copied().unwrap_or(0.0).round() as usize;
+                            if let Some(p) = k.checked_sub(1).and_then(|k| palette.get(k)) {
+                                self.renderer.draw_data_overlay(&self.city.terrain, x, l, Color::new(p[0], p[1], p[2], 0.7));
+                            }
                             continue;
                         }
                         let v = (values.get((l * w + x) as usize).copied().unwrap_or(0.0) - min) / (max - min);
@@ -1864,6 +2001,24 @@ impl Game {
                             self.renderer.draw_data_overlay(&self.city.terrain, x, l, Color::new(c[0], c[1], c[2], (v * 0.75).min(0.75)));
                         }
                     }
+                }
+            }
+        }
+        // The way of the resident followed, and where they are now.
+        #[cfg(not(target_os = "android"))]
+        if let Some(f) = self.egui.as_ref().and_then(|u| u.follow) {
+            if let Some(r) = residentui::resident(&self.city, f) {
+                let (_, from, to) = residentui::now(&r, self.city.hour());
+                if self.follow_path.as_ref().is_none_or(|p| p.0 != from || p.1 != to) {
+                    self.follow_path = Some((from, to, residentui::route(&self.city, from, to)));
+                }
+                if let Some((_, _, path)) = &self.follow_path {
+                    for &(x, l) in path {
+                        self.renderer.draw_overlay(&self.city.terrain, opencity_core::Rect::tile(x, l), Color::new(0.3, 0.85, 1.0, 0.45));
+                    }
+                }
+                for (p, col) in [(r.home.at, Color::new(0.4, 1.0, 0.5, 0.6)), (to, Color::new(1.0, 0.85, 0.2, 0.7))] {
+                    self.renderer.draw_overlay(&self.city.terrain, opencity_core::Rect::tile(p.0, p.1), col);
                 }
             }
         }
@@ -2042,6 +2197,7 @@ async fn main() -> Result<()> {
         day_night: true,
         pack: find_pack(&data_dir, s.args.pack.as_deref()),
         crossings: Vec::new(),
+        follow_path: None,
         #[cfg(not(target_os = "android"))]
         egui: (!s.args.classic_ui).then(|| ui_egui::EguiUi::new(&s.settings.map)),
         // Never in automated runs (screenshots, benchmarks, CI).
@@ -2103,6 +2259,22 @@ async fn main() -> Result<()> {
     #[cfg(not(target_os = "android"))]
     if let (true, Some(ui)) = (s.args.show_neighbourhoods, game.egui.as_mut()) {
         ui.districts.open = true;
+    }
+    #[cfg(not(target_os = "android"))]
+    if let (true, Some(ui)) = (s.args.show_rewards, game.egui.as_mut()) {
+        ui.open_rewards();
+    }
+    #[cfg(not(target_os = "android"))]
+    if let (true, Some(ui)) = (s.args.show_deals, game.egui.as_mut()) {
+        ui.open_deals();
+    }
+    #[cfg(not(target_os = "android"))]
+    if let (Some(spec), Some(ui)) = (&s.args.follow, game.egui.as_mut()) {
+        let p: Vec<u32> = spec.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [x, y] = p[..] {
+            let home = game.city.layer.origin_of(x, y).unwrap_or((x, y));
+            ui.follow = Some(residentui::Follow { home, n: 0 });
+        }
     }
     if let Some(id) = &s.args.event {
         if let Err(e) = game.city.trigger_event(id) {
