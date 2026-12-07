@@ -546,6 +546,12 @@ pub struct UnitDef {
     /// People it can care for (`[cohorts]`).
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub heals: f32,
+    /// Cells for the criminals the police catch (`[jails]`).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub jail: f32,
+    /// A factor on its fire risk (`[fire_risk]`): 2 burns twice as easily.
+    #[serde(default = "one", skip_serializing_if = "is_one_f32")]
+    pub fire_risk: f32,
 }
 
 /// What a unit's production follows (`follows`).
@@ -797,6 +803,34 @@ pub struct Ruleset {
     /// Age, schooling and health of the people (`[cohorts]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cohorts: Option<crate::society::CohortDef>,
+    /// Kinds of industry and business (`[[branch]]`): each grows its own
+    /// buildings on its zone, by its own demand and desirability.
+    #[serde(default, rename = "branch", skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<crate::branches::BranchDef>,
+    /// How the kinds settle and take over from one another (`[branches]`).
+    #[serde(default, rename = "branches", skip_serializing_if = "crate::branches::BranchRules::is_default")]
+    pub branch_rules: crate::branches::BranchRules,
+    /// Deals with the neighbouring towns of a region (`[neighbour_deals]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbour_deals: Option<crate::deals::NeighbourDealsDef>,
+    /// Reward buildings, unlocked by how the city does (`[[reward]]`).
+    #[serde(default, rename = "reward", skip_serializing_if = "Vec::is_empty")]
+    pub rewards: Vec<crate::rewards::RewardDef>,
+    /// Business deals offered by events (`[[deal]]`).
+    #[serde(default, rename = "deal", skip_serializing_if = "Vec::is_empty")]
+    pub business: Vec<crate::rewards::BusinessDef>,
+    /// Police holding the criminals they catch (`[jails]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jails: Option<crate::civic::JailsDef>,
+    /// Fire risk per building (`[fire_risk]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_risk: Option<crate::civic::FireRiskDef>,
+    /// Utilities that wear out (`[ageing]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ageing: Option<crate::civic::AgeingDef>,
+    /// Historic buildings (`[preservation]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preservation: Option<crate::civic::PreservationDef>,
 }
 
 /// Something residents complain about (`[[complaint]]`): a map layer too
@@ -1136,7 +1170,10 @@ impl Ruleset {
     /// Zone of a unit id, by the densities that list it (or its city
     /// builder start).
     pub fn zone_of_unit(&self, unit: &str) -> Option<usize> {
-        self.zones.iter().position(|z| z.builder_start.as_deref() == Some(unit) || z.densities.iter().any(|d| d.units.iter().any(|u| u == unit)))
+        self.zones
+            .iter()
+            .position(|z| z.builder_start.as_deref() == Some(unit) || z.densities.iter().any(|d| d.units.iter().any(|u| u == unit)))
+            .or_else(|| self.branches.iter().find(|b| b.units.iter().flatten().any(|u| u == unit)).and_then(|b| self.zones.iter().position(|z| z.id == b.zone)))
     }
 
     /// Whether a zone's buildings climb its whole ladder: city builder
@@ -1160,7 +1197,12 @@ impl Ruleset {
     /// The density a unit of a zone stands for: the first that lists it
     /// (the lowest for its start unit).
     pub fn density_of(&self, zone: usize, unit: &str) -> u8 {
-        self.zones[zone].densities.iter().position(|d| d.units.iter().any(|u| u == unit)).unwrap_or(0) as u8
+        let z = &self.zones[zone];
+        z.densities
+            .iter()
+            .position(|d| d.units.iter().any(|u| u == unit))
+            .or_else(|| self.branches.iter().filter(|b| b.zone == z.id).find_map(|b| b.units.iter().position(|c| c.iter().any(|u| u == unit))))
+            .unwrap_or(0) as u8
     }
 
     /// The density the zone tools paint for a zone: the chosen one, or the
@@ -1218,6 +1260,9 @@ pub struct EffectDef {
     /// Service tools that build another unit from now on
     /// (`{ city_hall = "provisional_council" }`).
     pub services: BTreeMap<String, String>,
+    /// A business deal (`[[deal]]`, by id) the city signs.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub deal: String,
 }
 
 /// One answer to an event (`[[event.choice]]`).
@@ -1898,6 +1943,11 @@ impl Ruleset {
         }
         if let Err(m) = self.validate_society() {
             return err(m);
+        }
+        for check in [Self::validate_branches, Self::validate_deals, Self::validate_rewards, Self::validate_civic] {
+            if let Err(m) = check(self) {
+                return err(m);
+            }
         }
         Ok(())
     }

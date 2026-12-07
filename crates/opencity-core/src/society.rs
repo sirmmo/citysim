@@ -151,6 +151,11 @@ pub struct CapDef {
     /// What to do about it, for the news window.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub advice: String,
+    /// Kinds of industry or business it holds (with `[[branch]]`): it
+    /// then holds those alone, the buildings of all of them together.
+    /// Without kinds it holds its whole zones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<String>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -243,7 +248,8 @@ impl Default for CohortDef {
 }
 
 /// Which mechanics a city plays with. Saves made before they existed load
-/// with all of them off and play exactly as before.
+/// with all of them off and play exactly as before; the ones added in
+/// 0.2.91 are written only when on, so a 0.2.90 save comes back unchanged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mechanics {
@@ -255,19 +261,70 @@ pub struct Mechanics {
     pub commute: bool,
     /// Age, schooling and health of the people.
     pub cohorts: bool,
+    /// Kinds of industry and business (`[[branch]]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub branches: bool,
+    /// Deals with the neighbouring towns of a region (power, water, rubbish).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deals: bool,
+    /// Reward buildings and business deals (`[[reward]]`, `[[deal]]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rewards: bool,
+    /// Jails: police hold the criminals they catch (`[jails]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub jails: bool,
+    /// Fire risk per building (`[fire_risk]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fire: bool,
+    /// Ageing utilities that need refurbishing (`[ageing]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ageing: bool,
+    /// Historic buildings that are never redeveloped (`[preservation]`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preservation: bool,
 }
 
 impl Mechanics {
-    pub const ALL: Mechanics = Mechanics { classes: true, caps: true, commute: true, cohorts: true };
-    pub const NAMES: [&'static str; 4] = ["classes", "caps", "commute", "cohorts"];
+    pub const ALL: Mechanics = Mechanics {
+        classes: true,
+        caps: true,
+        commute: true,
+        cohorts: true,
+        branches: true,
+        deals: true,
+        rewards: true,
+        jails: true,
+        fire: true,
+        ageing: true,
+        preservation: true,
+    };
+    pub const NAMES: [&'static str; 11] = ["classes", "caps", "commute", "cohorts", "branches", "deals", "rewards", "jails", "fire", "ageing", "preservation"];
 
     pub fn is_off(&self) -> bool {
-        !(self.classes || self.caps || self.commute || self.cohorts)
+        *self == Mechanics::default()
+    }
+
+    /// Whether any of the society mechanics of 0.2.90 (or kinds of
+    /// industry) is on: what needs the society maps and tick figures.
+    pub fn society(&self) -> bool {
+        self.classes || self.caps || self.commute || self.cohorts || self.branches
     }
 
     /// Both on.
     pub fn and(self, o: Mechanics) -> Mechanics {
-        Mechanics { classes: self.classes && o.classes, caps: self.caps && o.caps, commute: self.commute && o.commute, cohorts: self.cohorts && o.cohorts }
+        Mechanics {
+            classes: self.classes && o.classes,
+            caps: self.caps && o.caps,
+            commute: self.commute && o.commute,
+            cohorts: self.cohorts && o.cohorts,
+            branches: self.branches && o.branches,
+            deals: self.deals && o.deals,
+            rewards: self.rewards && o.rewards,
+            jails: self.jails && o.jails,
+            fire: self.fire && o.fire,
+            ageing: self.ageing && o.ageing,
+            preservation: self.preservation && o.preservation,
+        }
     }
 
     pub fn get(&self, name: &str) -> bool {
@@ -276,6 +333,13 @@ impl Mechanics {
             "caps" => self.caps,
             "commute" => self.commute,
             "cohorts" => self.cohorts,
+            "branches" => self.branches,
+            "deals" => self.deals,
+            "rewards" => self.rewards,
+            "jails" => self.jails,
+            "fire" => self.fire,
+            "ageing" => self.ageing,
+            "preservation" => self.preservation,
             _ => false,
         }
     }
@@ -286,6 +350,13 @@ impl Mechanics {
             "caps" => self.caps = on,
             "commute" => self.commute = on,
             "cohorts" => self.cohorts = on,
+            "branches" => self.branches = on,
+            "deals" => self.deals = on,
+            "rewards" => self.rewards = on,
+            "jails" => self.jails = on,
+            "fire" => self.fire = on,
+            "ageing" => self.ageing = on,
+            "preservation" => self.preservation = on,
             _ => {}
         }
     }
@@ -297,6 +368,13 @@ impl Mechanics {
             "caps" => "Demand caps",
             "commute" => "Commute times",
             "cohorts" => "Education, health and age",
+            "branches" => "Kinds of industry and business",
+            "deals" => "Deals with the neighbours",
+            "rewards" => "Rewards and business deals",
+            "jails" => "Jails",
+            "fire" => "Fire risk",
+            "ageing" => "Ageing utilities",
+            "preservation" => "Historic preservation",
             _ => "",
         }
     }
@@ -339,7 +417,19 @@ pub fn is_society_map(id: &str) -> bool {
 impl Ruleset {
     /// The mechanics these rules describe.
     pub fn supports(&self) -> Mechanics {
-        Mechanics { classes: !self.classes.is_empty(), caps: !self.caps.is_empty(), commute: self.commute.is_some(), cohorts: self.cohorts.is_some() }
+        Mechanics {
+            classes: !self.classes.is_empty(),
+            caps: !self.caps.is_empty(),
+            commute: self.commute.is_some(),
+            cohorts: self.cohorts.is_some(),
+            branches: !self.branches.is_empty(),
+            deals: self.neighbour_deals.is_some(),
+            rewards: !self.rewards.is_empty() || !self.business.is_empty(),
+            jails: self.jails.is_some(),
+            fire: self.fire_risk.is_some(),
+            ageing: self.ageing.is_some(),
+            preservation: self.preservation.is_some(),
+        }
     }
 
     pub fn class(&self, id: &str) -> Option<usize> {
@@ -355,7 +445,7 @@ impl Ruleset {
     pub fn knows_map(&self, id: &str) -> bool {
         self.layer(id).is_some()
             || match id.strip_prefix("desire.") {
-                Some(c) => self.class(c).is_some(),
+                Some(c) => self.class(c).is_some() || self.branch(c).is_some(),
                 None => is_society_map(id),
             }
     }
@@ -468,7 +558,7 @@ impl Ruleset {
         Ok(())
     }
 
-    fn desirability_term(&self, t: &str) -> bool {
+    pub(crate) fn desirability_term(&self, t: &str) -> bool {
         matches!(t, "base" | "waterside" | "workforce" | "customers" | "people.commute" | "people.schooling" | "people.health") || self.layer(t).is_some()
     }
 }
@@ -522,6 +612,11 @@ pub struct SocietyStats {
     pub modes: [f32; MODES.len()],
     /// Connections to the neighbours: roads and railways off the map.
     pub connections: u32,
+    /// Buildings and jobs by kind of industry or business.
+    pub branch_buildings: Vec<u32>,
+    pub branch_jobs: Vec<f32>,
+    /// Buildings that turned over to another kind since the city opened.
+    pub turned: u32,
 }
 
 /// How people commute, as counted in [`SocietyStats::modes`].
@@ -552,11 +647,25 @@ pub struct Society {
     pub desire: Vec<Vec<f32>>,
     #[serde(skip)]
     pub stats: SocietyStats,
+    /// Demand by kind of industry or business, smoothed (before caps).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branch_demand: Vec<f32>,
+    /// The same after the caps that name kinds.
+    #[serde(skip)]
+    pub branch_capped: Vec<f32>,
+    #[serde(skip)]
+    pub branch_caps: Vec<CapStatus>,
+    /// The desirability maps of the kinds, by kind index.
+    #[serde(skip)]
+    pub branch_desire: Vec<Vec<f32>>,
+    /// What each cap allows this tick (by cap index).
+    #[serde(skip)]
+    pub cap_limits: Vec<f32>,
 }
 
 impl Society {
     pub fn is_empty(&self) -> bool {
-        self.class_taxes.is_empty() && self.class_demand.is_empty()
+        self.class_taxes.is_empty() && self.class_demand.is_empty() && self.branch_demand.is_empty()
     }
 }
 
@@ -571,6 +680,8 @@ pub struct SocietyMap {
     /// The values shown with no colour and at full colour.
     pub min: f32,
     pub max: f32,
+    /// A map of categories: value `k` (from 1) is drawn in colour `k - 1`.
+    pub palette: Vec<[f32; 3]>,
 }
 
 /// What View > Data layer draws: a layer of the rules or a society map.
@@ -582,12 +693,14 @@ pub struct Overlay<'a> {
     pub values: &'a [f32],
     /// Drawn on zoned land only.
     pub zoned: bool,
+    /// A map of categories: value `k` (from 1) is drawn in colour `k - 1`.
+    pub palette: Vec<[f32; 3]>,
 }
 
 /// Ticks between two workings-out of the society maps.
 const MAP_EVERY: u64 = 10;
 /// Share of the cap below it where demand starts to fall.
-const CAP_SOFT: f32 = 0.15;
+pub(crate) const CAP_SOFT: f32 = 0.15;
 /// The trip modes of [`MODES`], as the agent step numbers them.
 pub(crate) const WALK: usize = 7;
 
@@ -626,6 +739,8 @@ pub(crate) struct Tickwise {
     pub trips: Vec<(f32, f32)>,
     /// Commuters by mode.
     pub modes: [f32; MODES.len()],
+    /// Kind of industry or business of each unit of the tick.
+    pub branch_of: Vec<Option<u8>>,
 }
 
 impl Tickwise {
@@ -650,6 +765,7 @@ impl Tickwise {
             undelivered: Vec::new(),
             trips: Vec::new(),
             modes: [0.0; MODES.len()],
+            branch_of: Vec::new(),
         }
     }
 
@@ -737,9 +853,15 @@ impl GlassBox {
                 self.society.capped.clear();
                 self.society.caps.clear();
             }
+            if !self.on(&r).branches {
+                self.society.branch_demand.clear();
+                self.society.branch_capped.clear();
+                self.society.branch_caps.clear();
+            }
         }
         self.society.maps.clear();
         self.society.desire.clear();
+        self.society.branch_desire.clear();
         self.society.stats = SocietyStats::default();
     }
 
@@ -749,7 +871,7 @@ impl GlassBox {
     pub fn map_at(&self, rules: &Ruleset, id: &str, i: usize) -> Option<f32> {
         match rules.layer(id) {
             Some(li) => self.layers.get(li).and_then(|v| v.get(i)).copied(),
-            None => self.society.maps.get(id).and_then(|m| m.get(i)).copied(),
+            None => self.society.maps.get(id).or_else(|| self.civic.maps.get(id)).and_then(|m| m.get(i)).copied(),
         }
     }
 
@@ -818,17 +940,58 @@ impl GlassBox {
                     zoned: true,
                     min: 0.25,
                     max: 1.0,
+                    palette: Vec::new(),
                 });
             }
         }
         if on.commute {
             let max = rules.commute.as_ref().map_or(60.0, |c| c.max);
-            v.push(SocietyMap { id: "people.commute".into(), name: "Commute time".into(), colour: [0.95, 0.45, 0.2], zoned: true, min: 0.0, max });
+            v.push(SocietyMap {
+                id: "people.commute".into(),
+                name: "Commute time".into(),
+                colour: [0.95, 0.45, 0.2],
+                zoned: true,
+                min: 0.0,
+                max,
+                palette: Vec::new(),
+            });
         }
         if on.cohorts {
-            v.push(SocietyMap { id: "people.schooling".into(), name: "Schooling".into(), colour: [0.35, 0.55, 1.0], zoned: true, min: 0.0, max: 100.0 });
-            v.push(SocietyMap { id: "people.health".into(), name: "Health of the people".into(), colour: [0.3, 0.9, 0.55], zoned: true, min: 0.0, max: 100.0 });
+            let gradient = |id: &str, name: &str, colour: [f32; 3]| SocietyMap {
+                id: id.into(),
+                name: name.into(),
+                colour,
+                zoned: true,
+                min: 0.0,
+                max: 100.0,
+                palette: Vec::new(),
+            };
+            v.push(gradient("people.schooling", "Schooling", [0.35, 0.55, 1.0]));
+            v.push(gradient("people.health", "Health of the people", [0.3, 0.9, 0.55]));
         }
+        if on.branches {
+            v.push(SocietyMap {
+                id: "branches".into(),
+                name: "Kinds of industry and business".into(),
+                colour: [1.0, 1.0, 1.0],
+                zoned: true,
+                min: 0.0,
+                max: 1.0,
+                palette: rules.branches.iter().map(|b| b.colour).collect(),
+            });
+            for b in &rules.branches {
+                v.push(SocietyMap {
+                    id: format!("desire.{}", b.id),
+                    name: format!("Desirability: {}", b.name),
+                    colour: b.colour,
+                    zoned: true,
+                    min: 0.25,
+                    max: 1.0,
+                    palette: Vec::new(),
+                });
+            }
+        }
+        self.civic_maps(rules, &mut v);
         v
     }
 
@@ -837,10 +1000,18 @@ impl GlassBox {
     /// with no colour and at full colour, values, zoned land only).
     pub fn overlay(&self, rules: &Ruleset, idx: usize) -> Option<Overlay<'_>> {
         if let Some(def) = rules.layers.get(idx) {
-            return Some(Overlay { colour: def.colour, min: 0.0, max: def.max.max(1e-3), values: self.layers.get(idx)?.as_slice(), zoned: false });
+            return Some(Overlay {
+                colour: def.colour,
+                min: 0.0,
+                max: def.max.max(1e-3),
+                values: self.layers.get(idx)?.as_slice(),
+                zoned: false,
+                palette: Vec::new(),
+            });
         }
         let m = self.society_maps(rules).into_iter().nth(idx - rules.layers.len())?;
-        Some(Overlay { colour: m.colour, min: m.min, max: m.max.max(m.min + 1e-3), values: self.society.maps.get(&m.id)?.as_slice(), zoned: m.zoned })
+        let values = self.society.maps.get(&m.id).or_else(|| self.civic.maps.get(&m.id))?.as_slice();
+        Some(Overlay { colour: m.colour, min: m.min, max: m.max.max(m.min + 1e-3), values, zoned: m.zoned, palette: m.palette })
     }
 
     /// Works the society maps out now (they are otherwise every few ticks).
@@ -854,9 +1025,10 @@ impl GlassBox {
                     .collect();
                 self.age_people(&rules, c, &units, layer.width(), false);
             }
-            if !self.on(&rules).is_off() {
+            if self.on(&rules).society() {
                 self.work_out_maps(&rules, layer, terrain);
             }
+            self.refresh_civic(&rules, layer);
         }
     }
 
@@ -865,16 +1037,20 @@ impl GlassBox {
     pub(crate) fn society_begin(&mut self, rules: &Ruleset, layer: &BuildingLayer, terrain: &Terrain, units: &[((u32, u32), usize, Rect)]) -> Tickwise {
         let mut tw = Tickwise::off(units.len());
         let on = self.on(rules);
-        if on.is_off() {
+        tw.on = on;
+        if !on.society() {
             return tw;
         }
-        tw.on = on;
         let nres = rules.resources.len();
         let width = layer.width();
         if self.society.maps.is_empty() {
             self.work_out_maps(rules, layer, terrain);
         }
         tw.unit_zone = rules.units.iter().map(|u| rules.zone_of_unit(&u.id)).collect();
+        // Kinds of industry and business first: they say who works there.
+        if on.branches {
+            tw.branch_of = self.assign_branches(rules, units, &tw.unit_zone, width);
+        }
         let unit_zone = &tw.unit_zone;
         if on.classes {
             let n = rules.classes.len();
@@ -903,10 +1079,12 @@ impl GlassBox {
             for (i, (p, u, _)) in units.iter().enumerate() {
                 let Some(z) = unit_zone[*u].filter(|&z| rules.classed_zone(z)) else { continue };
                 let key = p.1 * width + p.0;
-                let class = match self.units.get(&key).and_then(|st| st.class).filter(|&c| (c as usize) < n) {
+                let _ = z;
+                let allowed = self.allowed_classes(rules, key);
+                let class = match self.units.get(&key).and_then(|st| st.class).filter(|&c| (c as usize) < n && allowed.contains(&(c as usize))) {
                     Some(c) => c,
                     None => {
-                        let c = self.best_class(rules, z, key as usize) as u8;
+                        let c = self.best_class(rules, &allowed, key as usize) as u8;
                         if let Some(st) = self.units.get_mut(&key) {
                             st.class = Some(c);
                         }
@@ -943,12 +1121,14 @@ impl GlassBox {
 
     /// The class that wants a place most (by desirability), among those
     /// whose conditions hold there if any does.
-    fn best_class(&self, rules: &Ruleset, _zone: usize, i: usize) -> usize {
-        let any_fits = (0..rules.classes.len()).any(|c| self.class_fits(rules, c, i));
-        (0..rules.classes.len())
+    fn best_class(&self, rules: &Ruleset, allowed: &[usize], i: usize) -> usize {
+        let any_fits = allowed.iter().any(|&c| self.class_fits(rules, c, i));
+        allowed
+            .iter()
+            .copied()
             .filter(|&c| !any_fits || self.class_fits(rules, c, i))
             .map(|c| (c, self.desire(rules, c, i)))
-            .fold((0, f32::NEG_INFINITY), |best, (c, d)| if d > best.1 + 1e-6 { (c, d) } else { best })
+            .fold((allowed.first().copied().unwrap_or(0), f32::NEG_INFINITY), |best, (c, d)| if d > best.1 + 1e-6 { (c, d) } else { best })
             .0
     }
 
@@ -968,9 +1148,11 @@ impl GlassBox {
     /// Picks the class that builds on an empty plot: among those wanting
     /// to come (demand) that find the place good enough, by how much they
     /// want it. `None`: nobody wants it.
-    pub(crate) fn pick_class(&self, rules: &Ruleset, zone: usize, i: usize, rng: &mut impl Rng) -> Option<u8> {
+    pub(crate) fn pick_class(&self, rules: &Ruleset, zone: usize, i: usize, allowed: &[usize], rng: &mut impl Rng) -> Option<u8> {
         let settle = rules.class_rules.settle;
-        let fit: Vec<(usize, f32)> = (0..rules.classes.len())
+        let fit: Vec<(usize, f32)> = allowed
+            .iter()
+            .copied()
             .filter_map(|c| {
                 let d = self.wants(rules, zone, Some(c));
                 let want = self.desire(rules, c, i);
@@ -1026,7 +1208,7 @@ impl GlassBox {
     /// changing class and the people growing up and old.
     pub(crate) fn society_end(&mut self, rules: &Ruleset, layer: &BuildingLayer, terrain: &Terrain, units: &[((u32, u32), usize, Rect)], tw: Tickwise) {
         let on = tw.on;
-        if on.is_off() {
+        if !on.society() {
             return;
         }
         let width = layer.width();
@@ -1065,6 +1247,14 @@ impl GlassBox {
             let t = profile::start();
             self.demand_by_class(rules, layer, units, &tw);
             profile::add("demand by class", t);
+        }
+        if on.branches {
+            let t = profile::start();
+            self.demand_by_branch(rules, layer, units, &tw);
+            if self.tick % rules.branch_rules.every.max(1) as u64 == 0 {
+                self.branch_drift(rules, units, &tw, width);
+            }
+            profile::add("branches", t);
         }
         if self.tick % MAP_EVERY == 0 {
             let t = profile::start();
@@ -1210,6 +1400,7 @@ impl GlassBox {
                     + cap.connections * connections as f32
             })
             .collect();
+        self.society.cap_limits.clone_from(&limits);
         let mut capped = vec![vec![0.0f32; n]; rules.zones.len()];
         let mut status = vec![vec![CapStatus::default(); n]; rules.zones.len()];
         for zi in 0..rules.zones.len() {
@@ -1220,7 +1411,11 @@ impl GlassBox {
                 let mut best: Option<(f32, f32, usize, f32)> = None;
                 if on.caps {
                     for (k, cap) in rules.caps.iter().enumerate() {
-                        let applies = cap.zones.contains(&rules.zones[zi].id)
+                        // Caps naming kinds of business hold those kinds
+                        // (see `demand_by_branch`) when the city has them.
+                        let by_kind = on.branches && !cap.branches.is_empty() && rules.branched_zone(zi);
+                        let applies = !by_kind
+                            && cap.zones.contains(&rules.zones[zi].id)
                             && if on.classes && rules.classed_zone(zi) {
                                 cap.classes.is_empty() || cap.classes.iter().any(|x| rules.class(x) == Some(c))
                             } else {
@@ -1276,7 +1471,7 @@ impl GlassBox {
         let mut sums: BTreeMap<&str, (Vec<f32>, Vec<f32>)> = BTreeMap::new();
         let wanted: Vec<&str> = [("people.commute", on.commute), ("people.schooling", on.cohorts), ("people.health", on.cohorts)]
             .into_iter()
-            .filter(|(_, b)| *b || on.classes)
+            .filter(|(_, b)| *b || on.classes || on.branches)
             .map(|(k, _)| k)
             .collect();
         for k in &wanted {
@@ -1382,7 +1577,7 @@ impl GlassBox {
         };
         let workforce: Vec<Vec<f32>> = workforce.iter().map(|w| norm(blur(w, reach))).collect();
         let customers = norm(blur(&customers, reach));
-        if on.classes {
+        if on.classes || on.branches {
             let waterside = waterside(terrain);
             let residential = rules.zones.iter().position(|z| structure_code(&z.structure) == Some(StructureCode::Residential)).unwrap_or(0);
             let zone_at: Vec<usize> = (0..n)
@@ -1403,54 +1598,82 @@ impl GlassBox {
                     _ => rules.layer(t).map_or(1.0, |l| rules.layers[l].max.max(1e-3)),
                 }
             };
-            for (c, def) in rules.classes.iter().enumerate() {
-                // Each zone's terms, resolved once: (layer or society map, weight, scale).
-                let terms: Vec<Vec<(Term, f32, f32)>> = rules
-                    .zones
-                    .iter()
-                    .map(|z| {
-                        def.desirability
-                            .get(&z.id)
-                            .into_iter()
-                            .flatten()
-                            .map(|(t, w)| {
-                                let term = match t.as_str() {
-                                    "base" => Term::Base,
-                                    "waterside" => Term::Waterside,
-                                    "workforce" => Term::Workforce,
-                                    "customers" => Term::Customers,
-                                    m if is_society_map(m) => Term::Society(m.to_string()),
-                                    l => Term::Layer(rules.layer(l).unwrap_or(0)),
-                                };
-                                (term, *w, scale_of(t))
-                            })
-                            .collect()
-                    })
-                    .collect();
-                let mut out = vec![0.0f32; n];
-                for i in 0..n {
-                    let mut v = 0.0;
-                    for (term, w, s) in &terms[zone_at[i]] {
-                        let x = match term {
-                            Term::Base => 1.0,
-                            Term::Waterside => waterside[i],
-                            Term::Layer(li) => self.layers[*li][i] / s,
-                            Term::Workforce => workforce[c.min(workforce.len() - 1)][cell(i)],
-                            Term::Customers => customers[cell(i)],
-                            // A map of a mechanic that is off counts as middling.
-                            Term::Society(m) => maps.get(m).map_or(0.5, |v| if v[i].is_nan() { 0.5 } else { v[i] / s }),
+            // Terms resolved once: (layer or society map, weight, scale).
+            let resolve = |terms: Option<&BTreeMap<String, f32>>| -> Vec<(Term, f32, f32)> {
+                terms
+                    .into_iter()
+                    .flatten()
+                    .map(|(t, w)| {
+                        let term = match t.as_str() {
+                            "base" => Term::Base,
+                            "waterside" => Term::Waterside,
+                            "workforce" => Term::Workforce,
+                            "customers" => Term::Customers,
+                            m if is_society_map(m) => Term::Society(m.to_string()),
+                            l => Term::Layer(rules.layer(l).unwrap_or(0)),
                         };
-                        v += w * x.clamp(0.0, 1.0);
-                    }
-                    out[i] = v.clamp(0.0, 1.0);
+                        (term, *w, scale_of(t))
+                    })
+                    .collect()
+            };
+            // The desirability of a place from its terms, with the
+            // workforce within reach of the classes given.
+            let score = |terms: &[(Term, f32, f32)], i: usize, workers: &[usize], maps: &BTreeMap<String, Vec<f32>>| -> f32 {
+                let mut v = 0.0;
+                for (term, w, s) in terms {
+                    let x = match term {
+                        Term::Base => 1.0,
+                        Term::Waterside => waterside[i],
+                        Term::Layer(li) => self.layers[*li][i] / s,
+                        Term::Workforce => {
+                            if workers.is_empty() {
+                                workforce.iter().map(|w| w[cell(i)]).fold(0.0f32, f32::max)
+                            } else {
+                                workers.iter().map(|&c| workforce[c.min(workforce.len() - 1)][cell(i)]).fold(0.0f32, f32::max)
+                            }
+                        }
+                        Term::Customers => customers[cell(i)],
+                        // A map of a mechanic that is off counts as middling.
+                        Term::Society(m) => maps.get(m).map_or(0.5, |v| if v[i].is_nan() { 0.5 } else { v[i] / s }),
+                    };
+                    v += w * x.clamp(0.0, 1.0);
                 }
-                maps.insert(format!("desire.{}", def.id), out);
+                v.clamp(0.0, 1.0)
+            };
+            if on.classes {
+                for (c, def) in rules.classes.iter().enumerate() {
+                    let terms: Vec<Vec<(Term, f32, f32)>> = rules.zones.iter().map(|z| resolve(def.desirability.get(&z.id))).collect();
+                    let out: Vec<f32> = (0..n).map(|i| score(&terms[zone_at[i]], i, &[c], &maps)).collect();
+                    maps.insert(format!("desire.{}", def.id), out);
+                }
+            }
+            if on.branches {
+                let mut kinds = vec![0.0f32; n];
+                for (b, def) in rules.branches.iter().enumerate() {
+                    let terms = resolve(Some(&def.desirability));
+                    let workers: Vec<usize> = if on.classes { def.classes.iter().filter_map(|c| rules.class(c)).collect() } else { Vec::new() };
+                    let Some(zone) = rules.zones.iter().position(|z| z.id == def.zone) else { continue };
+                    // Scored on the branch's own zone (and on open land).
+                    let out: Vec<f32> =
+                        (0..n).map(|i| if zone_at[i] == zone || zone_at[i] == residential { score(&terms, i, &workers, &maps) } else { 0.0 }).collect();
+                    maps.insert(format!("desire.{}", def.id), out);
+                    let _ = b;
+                }
+                // Which kind stands where, painted over each building.
+                for (i, k) in kinds.iter_mut().enumerate() {
+                    let Some((ow, ol)) = layer.origin_of(i as u32 % width, i as u32 / width) else { continue };
+                    if let Some(b) = self.units.get(&(ol * width + ow)).and_then(|u| u.branch) {
+                        *k = b as f32 + 1.0;
+                    }
+                }
+                maps.insert("branches".into(), kinds);
             }
         }
         for m in maps.values_mut() {
             m.iter_mut().filter(|v| v.is_nan()).for_each(|v| *v = 0.0);
         }
         self.society.desire = rules.classes.iter().map(|c| maps.get(&format!("desire.{}", c.id)).cloned().unwrap_or_default()).collect();
+        self.society.branch_desire = rules.branches.iter().map(|b| maps.get(&format!("desire.{}", b.id)).cloned().unwrap_or_default()).collect();
         maps.retain(|k, _| match k.as_str() {
             "people.commute" => on.commute,
             "people.schooling" | "people.health" => on.cohorts,
@@ -1470,13 +1693,23 @@ impl GlassBox {
             let key = p.1 * width + p.0;
             let i = key as usize;
             let Some(c) = self.units.get(&key).and_then(|st| st.class).map(|c| c as usize) else { continue };
+            // A historic building keeps its class.
+            if self.units.get(&key).is_some_and(|st| st.historic) {
+                continue;
+            }
+            // A kind of business hires its own classes only.
+            let allowed = self.allowed_classes(rules, key);
             let here = self.desire(rules, c, i);
             let up = c + 1 < n
+                && allowed.contains(&(c + 1))
                 && self.class_fits(rules, c + 1, i)
                 && self.desire(rules, c + 1, i) >= cr.settle + cr.margin
                 && self.wants(rules, z, Some(c + 1)) > 0.5;
-            let down =
-                c > 0 && (here < cr.settle || !self.class_fits(rules, c, i)) && self.class_fits(rules, c - 1, i) && self.desire(rules, c - 1, i) >= cr.settle;
+            let down = c > 0
+                && allowed.contains(&(c - 1))
+                && (here < cr.settle || !self.class_fits(rules, c, i))
+                && self.class_fits(rules, c - 1, i)
+                && self.desire(rules, c - 1, i) >= cr.settle;
             // A class that cannot live here at all goes twice as fast.
             let urgent = down && !self.class_fits(rules, c, i);
             let Some(st) = self.units.get_mut(&key) else { continue };
@@ -1589,8 +1822,14 @@ impl GlassBox {
 
     /// Series the society mechanics in play add to the graphs.
     pub(crate) fn society_series(&self, rules: &Ruleset, v: &mut Vec<(String, f32)>) {
+        self.classes_series(rules, v);
+        self.branch_series(rules, v);
+        self.civic_series(rules, v);
+    }
+
+    fn classes_series(&self, rules: &Ruleset, v: &mut Vec<(String, f32)>) {
         let on = self.on(rules);
-        if on.is_off() {
+        if !on.society() {
             return;
         }
         let s = &self.society.stats;

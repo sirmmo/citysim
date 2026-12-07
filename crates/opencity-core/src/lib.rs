@@ -6,8 +6,11 @@
 //! headless CLI and in tests.
 
 pub mod affairs;
+pub mod branches;
 pub mod city;
+pub mod civic;
 pub mod codes;
+pub mod deals;
 pub mod districts;
 pub mod footprint;
 pub mod gbx;
@@ -18,6 +21,7 @@ pub mod mayor;
 pub mod netmap;
 pub mod rail;
 pub mod region;
+pub mod rewards;
 pub mod rules;
 pub mod save;
 pub mod scenario;

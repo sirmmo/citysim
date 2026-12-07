@@ -64,6 +64,7 @@ pub(crate) fn tags(code: StructureCode, level: u8) -> Map<String, Value> {
         MayorsOffice => ("mayors_office", &[("office", "government"), ("government", "mayor")]),
         CityHall => ("city_hall", &[("amenity", "townhall")]),
         NeighbourhoodOffice => ("neighbourhood_office", &[("office", "government"), ("government", "local_authority")]),
+        Landmark => ("landmark", &[("tourism", "attraction")]),
         Park => ("park", &[("leisure", "park")]),
         Flora => ("trees", &[("natural", "tree")]),
         FireDept => ("fire_station", &[("amenity", "fire_station")]),

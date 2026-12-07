@@ -508,7 +508,20 @@ impl BuildingLayer {
     /// the quarter turns that fit, the one whose front looks onto the most
     /// road tiles (unturned on a tie).
     pub fn block_fit(&self, w: u32, l: u32, code: StructureCode, terrain: &Terrain, footprints: &Footprints) -> Result<(u8, Rect), BuildError> {
-        let size = Self::block_size(code, footprints);
+        self.block_fit_sized(w, l, code, Self::block_size(code, footprints), terrain)
+    }
+
+    /// Places a landmark (a reward or a business deal's building) with its
+    /// own model at `(w, l)`, snapped to the street like any block;
+    /// returns the tiles it covers.
+    pub fn build_landmark(&mut self, w: u32, l: u32, graphic: GraphicCode, terrain: &Terrain, footprints: &Footprints) -> Result<Rect, BuildError> {
+        let (facing, r) = self.block_fit_sized(w, l, StructureCode::Landmark, footprints.size(graphic), terrain)?;
+        self.touch();
+        self.place_block(r, Structure { facing, graphic, ..Structure::new(StructureCode::Landmark) });
+        Ok(r)
+    }
+
+    fn block_fit_sized(&self, w: u32, l: u32, code: StructureCode, size: (u32, u32), terrain: &Terrain) -> Result<(u8, Rect), BuildError> {
         let mut best: Option<(usize, u8, Rect)> = None;
         let mut out_of_bounds = true;
         for facing in 0..4u8 {

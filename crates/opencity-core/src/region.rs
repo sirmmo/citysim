@@ -34,6 +34,9 @@ pub struct Region {
     pub rules: Option<String>,
     #[serde(default)]
     pub cities: Vec<RegionCity>,
+    /// Deals between its towns: power, water, rubbish (see `crate::deals`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<crate::deals::Contract>,
 }
 
 /// A founded city and its summary.
@@ -107,7 +110,8 @@ pub struct Crossing {
     /// Tile along the edge (x for north and south, y for east and west).
     pub at: u32,
     /// The tool that builds it: a road kind's id (`street`, `rail`,
-    /// `tram`…), `power_line`, or `metro` for a tunnel underground.
+    /// `tram`…), `power_line`, `metro` for a tunnel underground or
+    /// `water_pipe` for a water main.
     pub link: String,
 }
 
@@ -137,6 +141,7 @@ impl Crossing {
             Some(RoadKind::Rail) => "railway".into(),
             Some(k) => k.name().to_lowercase(),
             None if self.is_metro() => "metro tunnel".into(),
+            None if self.is_pipe() => "water main".into(),
             None => "power line".into(),
         }
     }
@@ -144,6 +149,11 @@ impl Crossing {
     /// A metro tunnel under the edge.
     pub fn is_metro(&self) -> bool {
         self.link == Tool::MetroLine.id()
+    }
+
+    /// A water main under the edge.
+    pub fn is_pipe(&self) -> bool {
+        self.link == Tool::WaterPipe.id()
     }
 
     /// Whether this crossing joins the neighbour's `other` (seen from its
@@ -155,6 +165,9 @@ impl Crossing {
         let line = |l: &str| l == Tool::PowerLine.id();
         if self.is_metro() || other.is_metro() {
             return self.side == (other.side + 2) % 4 && self.at == other.at && self.is_metro() && other.is_metro();
+        }
+        if self.is_pipe() || other.is_pipe() {
+            return self.side == (other.side + 2) % 4 && self.at == other.at && self.is_pipe() && other.is_pipe();
         }
         self.side == (other.side + 2) % 4
             && self.at == other.at
@@ -190,6 +203,7 @@ impl Crossing {
             None if self.is_metro() => {
                 res.transport == Transport::Agents && rules.vehicles_for(rules.root(resource)).iter().any(|v| v.line.as_deref() == Some("metro"))
             }
+            None if self.is_pipe() => has("water_pipe"),
             None => has("power_line"),
         }
     }
@@ -198,6 +212,7 @@ impl Crossing {
         match RoadKind::from_id(&self.link) {
             Some(k) => Tool::ALL.into_iter().find(|t| t.road_kind() == Some(k)),
             None if self.is_metro() => Some(Tool::MetroLine),
+            None if self.is_pipe() => Some(Tool::WaterPipe),
             None => (self.link == Tool::PowerLine.id()).then_some(Tool::PowerLine),
         }
     }
@@ -222,9 +237,13 @@ impl City {
                 if let Some(link) = link {
                     out.push(Crossing { link: link.to_string(), ..c.clone() });
                 }
-                // A metro tunnel under the edge crosses too, under anything.
+                // A metro tunnel under the edge crosses too, under anything,
+                // and so does a water main.
                 if self.layer.has_tunnel(x, y) {
-                    out.push(Crossing { link: Tool::MetroLine.id().to_string(), ..c });
+                    out.push(Crossing { link: Tool::MetroLine.id().to_string(), ..c.clone() });
+                }
+                if self.layer.has_pipe(x, y) {
+                    out.push(Crossing { link: Tool::WaterPipe.id().to_string(), ..c });
                 }
             }
         }
@@ -240,10 +259,13 @@ impl City {
             return Ok(false);
         }
         let (w, l) = c.tile(self.width(), self.length());
-        if c.is_metro() {
-            // Tunnels go under whatever is there.
-            if !self.layer.has_tunnel(w, l) {
+        if c.is_metro() || c.is_pipe() {
+            // Tunnels and mains go under whatever is there.
+            if c.is_metro() && !self.layer.has_tunnel(w, l) {
                 self.layer.lay_tunnel(crate::layer::Rect::tile(w, l))?;
+            }
+            if c.is_pipe() && !self.layer.has_pipe(w, l) {
+                self.layer.lay_pipes(crate::layer::Rect::tile(w, l))?;
             }
             self.border_links.push(c.clone());
             return Ok(true);
@@ -279,7 +301,7 @@ impl City {
 
 impl Region {
     pub fn new(name: &str, size: [u32; 2], map_size: u32, seed: u64, rules: Option<String>) -> Self {
-        Self { name: name.to_string(), size, map_size, seed, rules, cities: Vec::new() }
+        Self { name: name.to_string(), size, map_size, seed, rules, cities: Vec::new(), contracts: Vec::new() }
     }
 
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
@@ -419,9 +441,10 @@ impl Region {
             for side in 0..4u8 {
                 let Some(n) = self.neighbour(slot, side as usize) else { continue };
                 // Crossings joined on both sides that carry the resource.
+                // Water moves only under a deal (see `crate::deals`).
                 let gates: Vec<Crossing> = mine
                     .iter()
-                    .filter(|c| c.side == side && c.carries(rules, i) && n.crossings.iter().any(|o| c.joins(o) && o.carries(rules, i)))
+                    .filter(|c| !c.is_pipe() && c.side == side && c.carries(rules, i) && n.crossings.iter().any(|o| c.joins(o) && o.carries(rules, i)))
                     .cloned()
                     .collect();
                 if gates.is_empty() {
@@ -477,12 +500,13 @@ impl City {
         let Some(rules) = self.rules().cloned() else { return };
         let (w, l) = (self.width(), self.length());
         let Some(gb) = self.glassbox.as_mut() else { return };
-        let mut gates: Vec<crate::glassbox::Gate> = Vec::new();
+        // The gates of deals between towns stay (see `crate::deals`).
+        let mut gates: Vec<crate::glassbox::Gate> = gb.gates.iter().filter(|g| g.deal.is_some()).cloned().collect();
         for d in deals.iter().filter(|d| rules.resource(&d.resource).is_some() && !d.gates.is_empty()) {
             let share = d.amount / d.gates.len() as f32;
             for c in &d.gates {
                 let at = c.tile(w, l);
-                let i = match gates.iter().position(|g| g.at == at) {
+                let i = match gates.iter().position(|g| g.at == at && g.deal.is_none()) {
                     Some(i) => i,
                     None => {
                         gates.push(crate::glassbox::Gate { at, link: c.link.clone(), partner: d.partner, ..Default::default() });

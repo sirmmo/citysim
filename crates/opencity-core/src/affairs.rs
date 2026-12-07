@@ -124,6 +124,11 @@ impl City {
         if e.approval != 0.0 {
             parts.push(format!("approval {:+.0}", e.approval));
         }
+        if !e.deal.is_empty() {
+            if let Some(d) = self.rules().and_then(|r| r.business_deal(&e.deal)) {
+                parts.push(format!("signs: {} (${} a month while it stands)", d.name, d.monthly));
+            }
+        }
         if !e.obsoletes.is_empty() {
             let names: Vec<String> = e.obsoletes.keys().map(|u| self.unit_name(u)).collect();
             let when = if e.grace == 0 { "at once".to_string() } else { format!("in {} months", e.grace) };
@@ -192,6 +197,9 @@ impl City {
             }
             gb.services.extend(e.services.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
+        if !e.deal.is_empty() && self.rewards_on() {
+            self.sign_deal(&e.deal);
+        }
     }
 
     /// Makes an event of the rules happen now, whatever its conditions:
@@ -241,6 +249,8 @@ impl City {
             .filter(|e| !e.external && e.weight > 0.0 && self.population >= e.min_population)
             .filter(|e| !(e.once && self.affairs.past.contains(&e.id)) && self.affairs.past.last() != Some(&e.id))
             .filter(|e| e.requires.is_empty() || e.requires.iter().any(|u| standing(u)))
+            // Business deals are offered only to cities that play with them.
+            .filter(|e| !rules.offers_deal(e) || self.rewards_on())
             .cloned()
             .collect()
     }

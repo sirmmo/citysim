@@ -95,6 +95,9 @@ pub enum StructureCode {
     CityHall = 72,
     /// Neighbourhood office: the city's counter close to home.
     NeighbourhoodOffice = 73,
+    /// A building the city earned (a reward) or a business deal brought:
+    /// its unit says which, and its model.
+    Landmark = 74,
 }
 
 impl StructureCode {
@@ -154,6 +157,7 @@ impl StructureCode {
             71 => MayorsOffice,
             72 => CityHall,
             73 => NeighbourhoodOffice,
+            74 => Landmark,
             _ => return None,
         })
     }
@@ -188,7 +192,7 @@ impl StructureCode {
 
     /// The city's own offices.
     pub const fn is_government(self) -> bool {
-        matches!(self, Self::MayorsOffice | Self::CityHall | Self::NeighbourhoodOffice)
+        matches!(self, Self::MayorsOffice | Self::CityHall | Self::NeighbourhoodOffice | Self::Landmark)
     }
 
     pub const fn is_public_service(self) -> bool {
@@ -281,6 +285,7 @@ impl StructureCode {
             MayorsOffice => GraphicCode::MAYORS_OFFICE,
             CityHall => GraphicCode::CITY_HALL,
             NeighbourhoodOffice => GraphicCode::NEIGHBOURHOOD_OFFICE,
+            Landmark => GraphicCode::LANDMARK,
         }
     }
 
@@ -295,7 +300,7 @@ impl StructureCode {
             PumpingStation | WaterTower | WaterTreatment | Waterworks | SewageOutfall | Wetland => StructureType::Water,
             Dump | Recycling | Incinerator | BusStop | TramStop | MetroStation | Airport | Seaport => StructureType::Government,
             FireDept | PoliceDept | Hospital | School | HighSchool | University | Station | Harbour => StructureType::Government,
-            MayorsOffice | CityHall | NeighbourhoodOffice => StructureType::Government,
+            MayorsOffice | CityHall | NeighbourhoodOffice | Landmark => StructureType::Government,
             Stadium | Mall | Museum | ModernArtMuseum | OperaHouse | ArchaeologyMuseum | ResortHotel | ObservationTower | AmusementPark => {
                 StructureType::Government
             }
@@ -349,6 +354,7 @@ impl StructureCode {
             MayorsOffice => 2500,
             CityHall => 6000,
             NeighbourhoodOffice => 800,
+            Landmark => 1000,
             Test | Part => 0,
         }
     }
@@ -396,6 +402,7 @@ impl StructureCode {
             MayorsOffice => 20,
             CityHall => 40,
             NeighbourhoodOffice => 8,
+            Landmark => 10,
         }
     }
 
@@ -434,6 +441,7 @@ impl StructureCode {
             MayorsOffice => 200,
             CityHall => 300,
             NeighbourhoodOffice => 100,
+            Landmark => 200,
             Test => 0,
         }
     }
@@ -524,6 +532,19 @@ impl GraphicCode {
     /// A tent: where a plot starts in city builder mode (the `tent` unit of
     /// the shipped rules).
     pub const TENT: Self = Self(40);
+    /// Kinds of industry and business (0.2.91): farms (41-43), high-tech
+    /// works (44-46) and offices (47-49).
+    pub const FARM_SMALL: Self = Self(41);
+    pub const FARM_DAIRY: Self = Self(42);
+    pub const FARM_ARABLE: Self = Self(43);
+    pub const TECH_STUDIO: Self = Self(44);
+    pub const TECH_PLANT: Self = Self(45);
+    pub const TECH_PARK: Self = Self(46);
+    pub const OFFICE_SMALL: Self = Self(47);
+    pub const OFFICE_BANK: Self = Self(48);
+    pub const OFFICE_BLOCK: Self = Self(49);
+    /// Landmarks: reward buildings and business deals (0.2.91), 354 to 369.
+    pub const LANDMARK: Self = Self(354);
     pub const MAX: u16 = 491;
 
     pub const fn offset(self, n: u16) -> Self {
@@ -809,10 +830,13 @@ pub enum Tool {
     MayorsOffice,
     CityHall,
     NeighbourhoodOffice,
+    /// Places the building of an earned reward or a signed business deal
+    /// (the one picked in the Rewards and deals window, `City::landmark`).
+    Landmark,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 58] = [
+    pub const ALL: [Tool; 59] = [
         Tool::Destroy,
         Tool::ZoneResidential,
         Tool::ZoneCommercial,
@@ -871,6 +895,7 @@ impl Tool {
         Tool::MayorsOffice,
         Tool::CityHall,
         Tool::NeighbourhoodOffice,
+        Tool::Landmark,
     ];
 
     /// Stable identifier, used by skins and GeoJSON rules.
@@ -934,6 +959,7 @@ impl Tool {
             Tool::MayorsOffice => "mayors_office",
             Tool::CityHall => "city_hall",
             Tool::NeighbourhoodOffice => "neighbourhood_office",
+            Tool::Landmark => "landmark",
         }
     }
 
@@ -989,6 +1015,7 @@ impl Tool {
             Tool::MayorsOffice => S::MayorsOffice,
             Tool::CityHall => S::CityHall,
             Tool::NeighbourhoodOffice => S::NeighbourhoodOffice,
+            Tool::Landmark => S::Landmark,
             // Metro tunnels run underground, under whatever stands there.
             Tool::Destroy | Tool::RaiseTerrain | Tool::LowerTerrain | Tool::Canal | Tool::MetroLine => return None,
         })

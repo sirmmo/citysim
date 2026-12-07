@@ -328,6 +328,9 @@ pub struct City {
     /// hour, so their traffic has no tide.
     #[serde(skip)]
     clocked: bool,
+    /// The reward or business deal (by id) the Landmark tool places.
+    #[serde(skip)]
+    pub landmark: Option<String>,
 }
 
 fn yes() -> bool {
@@ -372,6 +375,7 @@ impl City {
             zone_density: 0,
             tides: true,
             clocked: false,
+            landmark: None,
         };
         if let Some(density) = tree_density {
             assert_eq!(density.len(), (width * length) as usize, "tree density size");
@@ -454,7 +458,13 @@ impl City {
         let gb = self.glassbox.as_ref()?;
         let rules = gb.rules()?;
         let unit = self.service(tool.id()).map(|u| u.id.as_str());
-        [Some(tool.id()), unit].into_iter().flatten().find_map(|id| gb.locked_by(rules, id)).map(|t| t.name.clone())
+        [Some(tool.id()), unit]
+            .into_iter()
+            .flatten()
+            .find_map(|id| gb.locked_by(rules, id))
+            .map(|t| t.name.clone())
+            // A building the city must earn first (rewards).
+            .or_else(|| unit.and_then(|u| self.reward_locked(u)))
     }
 
     /// The research project (by name) that made a tool's building obsolete.
@@ -583,6 +593,11 @@ impl City {
                 cost
             }
             Tool::Canal => self.dig_canal(rect)?,
+            // The building of an earned reward or a signed deal.
+            Tool::Landmark => {
+                let id = self.landmark.clone().ok_or(ToolError::Locked("pick a reward or a deal to place first".into()))?;
+                return self.build_landmark(&id, a);
+            }
             Tool::MetroLine => self.layer.lay_tunnel(rect)?,
             Tool::RaiseTerrain | Tool::LowerTerrain => {
                 let (w1, l1, w2, l2) = self.terrain.around(a.0, a.1, 1);
@@ -820,6 +835,12 @@ impl City {
                             self.messages.push(format!("{} is obsolete: no more can be built, and the ones standing close in a year.", u.name));
                         }
                     }
+                }
+                for (old, new, n) in &gb.turned {
+                    self.messages.push(match n {
+                        1 => format!("A building of {} has turned to {}: the place suits it better now.", old.to_lowercase(), new.to_lowercase()),
+                        _ => format!("{n} buildings of {} have turned to {}: the places suit it better now.", old.to_lowercase(), new.to_lowercase()),
+                    });
                 }
                 for (old, new, n) in &gb.closures {
                     self.messages.push(match n {
@@ -1338,6 +1359,7 @@ impl City {
         self.check_goals();
         self.transit_month();
         self.affairs_month();
+        self.rewards_month();
         self.districts_month();
         self.mayor_month();
         if self.date.month > 12 {

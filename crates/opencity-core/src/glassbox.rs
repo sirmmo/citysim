@@ -70,6 +70,19 @@ pub struct UnitState {
     /// Its people's ages, schooling and health (homes, with `[cohorts]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folk: Option<crate::society::Folk>,
+    /// Its kind of industry or business (`[[branch]]`, by index).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<u8>,
+    /// Checks in a row another kind wanted its place more.
+    #[serde(default, skip_serializing_if = "is_zero_i8")]
+    pub branch_drift: i8,
+    /// Marked historic: never redeveloped (`[preservation]`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub historic: bool,
+    /// Condition of a utility that wears (`[ageing]`), 1 as new; `None`
+    /// for one that has not worn yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<f32>,
 }
 
 fn is_zero_i8(v: &i8) -> bool {
@@ -146,6 +159,22 @@ pub struct Gate {
     pub carried_in: BTreeMap<String, f32>,
     #[serde(skip)]
     pub carried_out: BTreeMap<String, f32>,
+    /// The deal between towns it serves (see `crate::deals`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal: Option<u32>,
+    /// What went in and out this month, and the ticks it ran.
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub month: [f32; 2],
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ticks: u32,
+}
+
+fn is_zero_pair(v: &[f32; 2]) -> bool {
+    *v == [0.0, 0.0]
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Gate {
@@ -458,6 +487,16 @@ pub struct GlassBox {
     /// Their state (see [`crate::society`]).
     #[serde(default, skip_serializing_if = "crate::society::Society::is_empty")]
     pub society: crate::society::Society,
+    /// Jails and the water mains (see [`crate::civic`]).
+    #[serde(default, skip_serializing_if = "crate::civic::Civic::is_default")]
+    pub civic: crate::civic::Civic,
+    /// Rewards earned and business deals signed (see [`crate::rewards`]).
+    #[serde(default, skip_serializing_if = "crate::rewards::Rewards::is_default")]
+    pub rewards: crate::rewards::Rewards,
+    /// Buildings that turned over to another kind of business during the
+    /// last tick: (from, to, how many), for notices.
+    #[serde(skip)]
+    pub turned: Vec<(String, String, u32)>,
 }
 
 const NO_COMPONENT: u32 = u32::MAX;
@@ -576,6 +615,9 @@ impl GlassBox {
             sensor_routes: SensorRoutes::default(),
             mechanics: Default::default(),
             society: Default::default(),
+            civic: Default::default(),
+            rewards: Default::default(),
+            turned: Vec::new(),
         }
     }
 
@@ -1096,10 +1138,21 @@ impl GlassBox {
             match at {
                 Some(p) => p,
                 None if candidates.is_empty() => return None,
+                // Fires break out where buildings are most at risk.
+                None if self.fire_counts(&rules, &d.id) => {
+                    let risks: Vec<f32> = candidates.iter().map(|p| self.risk_at(&rules, layer, *p)).collect();
+                    let mut x = rng.gen_range(0.0..risks.iter().sum::<f32>().max(1e-3));
+                    let k = risks.iter().position(|r| {
+                        x -= r;
+                        x < 0.0
+                    });
+                    candidates[k.unwrap_or(candidates.len() - 1)]
+                }
                 None => candidates[rng.gen_range(0..candidates.len())],
             }
         };
         let protection = d.protection.as_deref().and_then(|l| rules.layer(l));
+        let by_risk = self.fire_counts(&rules, &d.id);
         let mut hit = 0;
         for (w, l) in candidates {
             let dist = w.abs_diff(at.0) + l.abs_diff(at.1);
@@ -1108,6 +1161,7 @@ impl GlassBox {
             }
             let cover = protection.map_or(0.0, |li| self.layers[li][(l * width + w) as usize]);
             let risk = (1.0 - cover / d.full).clamp(0.05, 1.0) * if dist == 0 { 1.0 } else { 0.7 };
+            let risk = if by_risk { (risk * self.risk_at(&rules, layer, (w, l)) / 2.0).min(1.0) } else { risk };
             if rng.r#gen::<f32>() >= risk {
                 continue;
             }
@@ -1131,7 +1185,7 @@ impl GlassBox {
                 DisasterEffect::Damage => {
                     let Some(u) = s.unit else { continue };
                     let zone = rules.zone_for(s.code);
-                    let chain = zone.map(|z| rules.chain(z, s.density, self.builder)).unwrap_or_default();
+                    let chain = zone.map(|z| self.chain_for(&rules, z, s.density, key)).unwrap_or_default();
                     let k = chain.iter().position(|x| rules.unit(x) == Some(u as usize));
                     let ok = match (k, zone) {
                         (Some(k), Some(z)) if k > 0 => set_rung(layer, terrain, footprints, rng, (w, l), &rules, z, &chain, k - 1, self.builder),
@@ -1192,6 +1246,21 @@ impl GlassBox {
         self.vacated.insert(key, Vacancy { since: self.tick, strikes });
         self.churn[1] += 1;
         true
+    }
+
+    /// Whether fire risk (`[fire_risk]`) is played and `disaster` is its fire.
+    pub(crate) fn fire_counts(&self, rules: &Ruleset, disaster: &str) -> bool {
+        self.on(rules).fire && rules.fire_risk.as_ref().is_some_and(|f| f.disaster == disaster)
+    }
+
+    /// Fire risk of the building at a tile (by its origin), 1 when none stands.
+    pub(crate) fn risk_at(&self, rules: &Ruleset, layer: &BuildingLayer, p: (u32, u32)) -> f32 {
+        let Some(o) = layer.origin_of(p.0, p.1) else { return 1.0 };
+        let Some(s) = layer.structure_at(o.0, o.1) else { return 1.0 };
+        match s.unit.map(|u| u as usize).filter(|&u| u < rules.units.len()) {
+            Some(u) => self.fire_risk(rules, u, s.level, o.1 * layer.width() + o.0),
+            None => 1.0,
+        }
     }
 
     /// The disaster a building is in, if any (by its origin tile).
@@ -1256,7 +1325,8 @@ impl GlassBox {
                 if !fuel || self.afflictions.contains_key(&k) {
                     continue;
                 }
-                if rng.r#gen::<f32>() < d.spread * (1.0 - cover(self, x, y)).max(0.05) {
+                let spread = if self.fire_counts(rules, &d.id) { d.spread * self.risk_at(rules, layer, (x, y)) } else { d.spread };
+                if rng.r#gen::<f32>() < spread * (1.0 - cover(self, x, y)).max(0.05) {
                     if d.effect == DisasterEffect::Sicken {
                         if let Some(st) = self.units.get_mut(&k) {
                             st.satisfaction = st.satisfaction.min(0.1);
@@ -1303,6 +1373,8 @@ impl GlassBox {
                     DisasterEffect::Damage => 1.0,
                 }
             };
+            // An old, dense, industrial city burns more often.
+            let factor = if self.fire_counts(rules, &d.id) { factor * self.civic.fire.clamp(0.5, 3.0) } else { factor };
             if rng.r#gen::<f32>() * (d.every as f32) < factor * stance {
                 self.strike(&d.id, None, layer, terrain, footprints, rng);
             }
@@ -1349,6 +1421,8 @@ impl GlassBox {
         // Wealth classes, commutes and the people's health (when played).
         let t0 = crate::society::profile::start();
         let mut tw = self.society_begin(&rules, layer, terrain, &units);
+        // Jails, worn utilities (when played).
+        let ct = self.civic_begin(&rules, &units, width);
         crate::society::profile::add("society begin", t0);
         // Policy stances change what units need (less parking in walkable centres).
         let need_factor = self.need_factors(&rules);
@@ -1435,7 +1509,8 @@ impl GlassBox {
             let def = &rules.units[*u];
             let st = self.units.get_mut(&idx(p.0, p.1)).unwrap();
             let ground = land[*u].map_or(1.0, |(li, y)| y.factor(self.layers[li][idx(p.0, p.1) as usize]));
-            let eff = st.satisfaction.max(0.25) * sky[*u] * ground;
+            // A worn utility makes less (`[ageing]`).
+            let eff = st.satisfaction.max(0.25) * sky[*u] * ground * ct.output.get(i).copied().unwrap_or(1.0);
             for (m, n) in &def.logs {
                 *metrics.entry(m.clone()).or_default() += n * eff;
             }
@@ -1449,6 +1524,8 @@ impl GlassBox {
                 };
                 let up = (1.0 + boost[ri] + local + if rules.root(ri) != ri { boost[rules.root(ri)] } else { 0.0 }) * tax;
                 let made = if tw.on.is_off() { amount * eff * up } else { amount * eff * up * tw.made(i, ri, rules.root(ri)) };
+                // Worn mains leak some of what they carry.
+                let made = if ct.mains_resource.is_some_and(|m| m == ri || m == rules.root(ri)) { made * ct.leaks } else { made };
                 add(&mut bal.produced, ri, rules.root(ri), made);
                 if tw.on.classes {
                     let row = tw.row(i);
@@ -1505,7 +1582,7 @@ impl GlassBox {
             .filter_map(|(i, (p, u, _))| {
                 let st = &self.units[&idx(p.0, p.1)];
                 (st.thriving + 1 >= g.patience && st.age + 1 >= g.grace).then_some(())?;
-                Some((i, rules.next_unit(*u, layer.structure_at(p.0, p.1)?.density, self.builder)?))
+                Some((i, self.next_unit_for(&rules, *u, layer.structure_at(p.0, p.1)?.density, idx(p.0, p.1))?))
             })
             .collect();
         // What each unit's grid supply left unused (unit, resource): what a
@@ -2256,6 +2333,12 @@ impl GlassBox {
                 }
             }
         }
+        // What a deal's gates carried counts toward the month's settling.
+        for g in gates.iter_mut().filter(|g| g.deal.is_some()) {
+            g.month[0] += g.carried_in.values().sum::<f32>();
+            g.month[1] += g.carried_out.values().sum::<f32>();
+            g.ticks += 1;
+        }
         let gate_tiles: BTreeSet<u32> = gates.iter().map(|g| idx(g.at.0, g.at.1)).collect();
         // What the gates could still bring in counts as spare everywhere.
         let mut spare_any = vec![0f32; nres];
@@ -2432,11 +2515,15 @@ impl GlassBox {
             }
         }
         let emission = self.emission_factors(&rules);
-        for (p, u, r) in &units {
+        for (n, (p, u, r)) in units.iter().enumerate() {
             let eff = self.units[&idx(p.0, p.1)].satisfaction.max(0.25) * self.funding_of(&rules.units[*u].id);
+            // A worn well or tower serves less (`[ageing]`): what it emits is its work.
+            let eff = if rules.units[*u].produce.is_empty() { eff * ct.output.get(n).copied().unwrap_or(1.0) } else { eff };
             for (lname, e) in &rules.units[*u].emits {
                 let li = rules.layer(lname).unwrap();
                 let eff = eff * emission[li];
+                // Police with full jails do less against crime (`[jails]`).
+                let eff = if ct.crime == Some(li) && e.amount < 0.0 && rules.units[*u].jail > 0.0 { eff * ct.police } else { eff };
                 if e.by_road {
                     emit_by_road(&mut self.layers[li], layer, terrain, r, e.amount * eff, e.radius);
                     continue;
@@ -2444,6 +2531,14 @@ impl GlassBox {
                 let (cx, cz) = ((r.w1 + r.w2) as f32 / 2.0, (r.l1 + r.l2) as f32 / 2.0);
                 let rad = e.radius + (r.w2 - r.w1).max(r.l2 - r.l1).div_ceil(2);
                 emit(&mut self.layers[li], width, length, cx, cz, e.amount * eff, rad);
+            }
+            // A historic building is a landmark: the land around is worth more.
+            if let Some(pres) = rules.preservation.as_ref().filter(|_| tw.on.preservation && self.units[&idx(p.0, p.1)].historic) {
+                for (lname, e) in &pres.emits {
+                    let li = rules.layer(lname).unwrap();
+                    let (cx, cz) = ((r.w1 + r.w2) as f32 / 2.0, (r.l1 + r.l2) as f32 / 2.0);
+                    emit(&mut self.layers[li], width, length, cx, cz, e.amount, e.radius + (r.w2 - r.w1).max(r.l2 - r.l1).div_ceil(2));
+                }
             }
             // A neighbourhood's office does what its policy says.
             if rules.units[*u].district > 0 {
@@ -2660,7 +2755,12 @@ impl GlassBox {
         self.metrics = metrics;
         self.churn = [0; 4];
         let t1 = crate::society::profile::start();
+        self.civic_end(&rules, &units, width);
+        let civic = tw.on.jails || tw.on.fire || tw.on.ageing || tw.on.preservation;
         self.society_end(&rules, layer, terrain, &units, tw);
+        if civic && (self.civic.maps.is_empty() || self.tick % 10 == 0) {
+            self.refresh_civic(&rules, layer);
+        }
         crate::society::profile::add("society end", t1);
         let t2 = crate::society::profile::start();
         self.grow(&rules, layer, terrain, footprints, rng);
@@ -3023,6 +3123,9 @@ impl GlassBox {
         let (width, length) = (layer.width(), layer.length());
         let comps = self.components(rules, layer, terrain);
         let classes = self.on(rules).classes;
+        let branches = self.on(rules).branches;
+        let preserved = self.on(rules).preservation;
+        self.turned.clear();
         let road_near = |layer: &BuildingLayer, w: u32, l: u32| {
             let (w1, l1, w2, l2) = terrain.around(w, l, g.road_access);
             layer.contains(Rect { w1, l1, w2, l2 }, crate::layer::Query::RoadAccess)
@@ -3069,6 +3172,12 @@ impl GlassBox {
             // What each density's buildings grow through (in city builder
             // mode a ladder zone's are one ladder, whatever was painted).
             let chains: Vec<Vec<&str>> = (0..z.densities.len()).map(|d| rules.chain(zi, d as u8, self.builder)).collect();
+            // Kinds of business: some buildings turn over to a kind that
+            // wants their place more.
+            let branched = branches && rules.branched_zone(zi);
+            if branched {
+                self.turn_over(rules, layer, terrain, footprints, rng, zi);
+            }
             // New buildings on empty plots.
             if self.wants(rules, zi, None) > 0.5 && !saturated {
                 let mut plots: Vec<(u32, u32)> =
@@ -3085,25 +3194,47 @@ impl GlassBox {
                         continue;
                     }
                     let density = layer.structure_at(w, l).map_or(0, |s| s.density as usize).min(z.densities.len() - 1);
-                    let chain = &chains[density];
+                    let key = l * width + w;
+                    // With kinds of business, one in demand that wants the place builds its own.
+                    let branch = if branched {
+                        match self.pick_branch(rules, zi, key as usize, rng) {
+                            Some(b) => Some(b),
+                            None => continue,
+                        }
+                    } else {
+                        None
+                    };
+                    let chain = match branch {
+                        Some(b) => rules.branch_chain(b as usize, density as u8, self.builder),
+                        None => chains[density].clone(),
+                    };
                     if !self.unlocked(rules, chain[0]) {
                         continue;
                     }
                     // With classes, one that wants the place and wants to come builds.
-                    let key = l * width + w;
                     let class = if classes && rules.classed_zone(zi) {
-                        match self.pick_class(rules, zi, key as usize, rng) {
+                        let allowed: Vec<usize> = match branch.map(|b| &rules.branches[b as usize]).filter(|b| !b.classes.is_empty()) {
+                            Some(b) => b.classes.iter().filter_map(|c| rules.class(c)).collect(),
+                            None => (0..rules.classes.len()).collect(),
+                        };
+                        match self.pick_class(rules, zi, key as usize, &allowed, rng) {
                             Some(c) => Some(c),
                             None => continue,
                         }
                     } else {
                         None
                     };
-                    if set_rung(layer, terrain, footprints, rng, (w, l), rules, zi, chain, 0, self.builder) {
+                    if set_rung(layer, terrain, footprints, rng, (w, l), rules, zi, &chain, 0, self.builder) {
                         placed += 1;
                         self.churn[0] += 1;
-                        if let Some(c) = class {
-                            self.units.entry(key).or_insert_with(|| UnitState { satisfaction: 0.5, ..Default::default() }).class = Some(c);
+                        if class.is_some() || branch.is_some() {
+                            let st = self.units.entry(key).or_insert_with(|| UnitState { satisfaction: 0.5, ..Default::default() });
+                            if class.is_some() {
+                                st.class = class;
+                            }
+                            if branch.is_some() {
+                                st.branch = branch;
+                            }
                         }
                     }
                 }
@@ -3120,17 +3251,35 @@ impl GlassBox {
                 if st.age < g.grace {
                     continue;
                 }
+                // A historic building is kept as it is (`[preservation]`).
+                if preserved && st.historic {
+                    continue;
+                }
                 if st.age > 2 * g.grace && st.struggling == 0 {
                     self.vacated.remove(&key); // the plot works now
                 }
-                let d = &chains[(density as usize).min(z.densities.len() - 1)];
-                let Some(k) = d.iter().position(|id| rules.unit(id) == Some(u as usize)) else { continue };
+                let zone_chain = &chains[(density as usize).min(z.densities.len() - 1)];
+                // A building of a kind of business grows through its kind's units.
+                let kind = st.branch.map(|b| b as usize).filter(|&b| branched && rules.branches.get(b).is_some_and(|x| x.zone == z.id));
+                let d: Vec<&str> = match kind {
+                    Some(b) => rules.branch_chain(b, density, self.builder),
+                    None => zone_chain.clone(),
+                };
+                let d = &d;
+                let Some(k) = d
+                    .iter()
+                    .position(|id| rules.unit(id) == Some(u as usize))
+                    .or_else(|| kind.and(zone_chain.iter().position(|id| rules.unit(id) == Some(u as usize))).map(|k| k.min(d.len() - 1)))
+                else {
+                    continue;
+                };
                 // Long neglect shrinks a building, but only low satisfaction
                 // empties a plot. Buildings grow only while their zone is
                 // in demand (people want to move in).
                 let neglected = g.neglect > 0 && st.starved >= g.neglect && k > 0;
                 let class = st.class.map(|c| c as usize).filter(|_| classes);
-                let (up, down) = (st.thriving >= g.patience && self.wants(rules, zi, class) > 0.5, st.struggling >= g.patience || neglected);
+                let in_demand = self.wants(rules, zi, class) > 0.5 && kind.is_none_or(|b| self.branch_wants(b) > 0.05);
+                let (up, down) = (st.thriving >= g.patience && in_demand, st.struggling >= g.patience || neglected);
                 // Never grow into a unit whose map requirements already fail
                 // here: it would only shrink back, and flicker.
                 let fits = |unit: usize| {
@@ -3369,7 +3518,7 @@ fn emit_by_road(values: &mut [f32], layer: &BuildingLayer, terrain: &Terrain, r:
 /// (city builder mode) also takes the density its unit stands for, so the
 /// density says what stands there rather than what was painted.
 #[allow(clippy::too_many_arguments)]
-fn set_rung(
+pub(crate) fn set_rung(
     layer: &mut BuildingLayer,
     terrain: &Terrain,
     footprints: &Footprints,
