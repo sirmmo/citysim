@@ -10,6 +10,7 @@ game see [RULES.md](RULES.md); for the documentation index see
   - **Map:** width, length, relief, water, shape, rivers, trees and seed (🎲 picks a random one). Rivers run from the high ground down to the sea, a lake or the edge of the map; roads, tracks and power lines cross them, and a road or track over water is a **bridge**, at three times the price of the tile. Boats pass under bridges.
   - **Era:** Antiquity, Middle Ages, Renaissance, Industrial age or Modern, plus a culture for antiquity.
   - **Rules:** **Classic** is OpenCity's original growth rules. **GlassBox** is the data-driven engine. Cities before 1800 default to the pre-industrial GlassBox rules.
+  - **Mechanics** (GlassBox rules): wealth classes, demand caps, commute times, and education, health and age, all on unless you untick them (see [Classes, caps, commutes and the people](#classes-caps-commutes-and-the-people)).
   - **City builder** (GlassBox rules): plots start as tents and grow as far as their needs are met, as in the Anno and Pharaoh games. The density you paint no longer matters for homes and shops: a tent becomes a hut (or a little house) once there is food (or power) to spare for one, then a cottage, a family house, a town house and up, and falls back down when what it needs stops coming. Fields, mines and workshops (and modern industry) still grow as painted. The choice is saved with the city.
 
 ![A road bridge over a river, with the banks sloping down to the water](rivers.png)
@@ -320,7 +321,8 @@ beside the settings file, or in the browser).
 
 The right-hand panel shows:
 - zone sizes and power;
-- demand for each zone (GlassBox), which comes from what the city lacks: jobs left open, shoppers and goods with nowhere to go;
+- demand for each zone (GlassBox), which comes from what the city lacks: jobs left open, shoppers and goods with nowhere to go; with wealth classes, a bar per class, and with demand caps the cap each meets;
+- with the society mechanics, the classes (residents and jobs) and the people's ages, schooling, health and commutes;
 - people out of work and people without a home (see Jobs, homes and crime below);
 - what each resource delivered against what was wanted (orange when short), with taxes, upkeep and pools such as ideas;
 - metrics from the rule scripts and the last 20 years of population and funds.
@@ -330,6 +332,72 @@ Click any building with the inspect tool (/) to see:
 - its satisfaction;
 - what it needs and makes, where its supplies come from and what it lacks;
 - the map layers on its tile.
+
+## Classes, caps, commutes and the people
+
+Four mechanics make a GlassBox city richer to play. A new city has them
+all; **⚙ Mechanics** in the City panel (or **File > Mechanics…**) switches
+each on or off at any time, and the save keeps the choice. Cities saved
+before version 0.2.90 open with them off and play as they always did.
+
+![Desirability of the well-off: high by the lake and the parks, low by the works](society-desire.png)
+
+- **Wealth classes.** Every home, shop and works is working class, middle
+  class or well-off (before 1800: labourers, artisans, merchants and
+  gentry).
+  - Each class has its own **demand** (the *Demand* part of the City panel
+    shows a bar per class), its own **tax rates** (the 📜 Policies window has
+    a slider per class under each tax; the well-off mind taxes most) and its
+    own needs: the well-off pay more taxes, need more power and water, and
+    want little crime and educated neighbours.
+  - **Jobs hire their own class**, then richer people, and poorer ones for
+    half their places at most. Homes of a class with no jobs for it empty;
+    works of a class nobody of it lives near stay short of staff.
+  - **Desirability:** each class scores every place, from land value,
+    pollution, noise, crime, the water's edge, the commute, the schools and
+    health around, and (for shops and works) customers and workers within
+    reach. **View > Data layer > Desirability** shows it per class. The
+    well-off want the parks and the water, far from the works; the working
+    class takes what is left.
+  - **Neighbourhoods change:** where a richer class wants a place and wants
+    to come, it moves in, a building at a time; where the class living
+    there no longer wants it, a poorer one takes over. A place nobody wants
+    empties. The inspector shows a building's class, who is moving in, and
+    how much each class wants the place.
+- **Demand caps.** A zone stops growing at a cap until amenities lift it:
+  parks, a stadium or an amusement park for homes; museums, an opera house
+  or a university for the well-off; an airport, a railway station and
+  landmarks for shops and offices; a seaport, a station or a harbour for
+  industry; and roads or railways off the edge of the map for all. Under
+  each demand bar the panel names the cap it meets (orange when it holds
+  demand back), and the 📰 News window says what would lift it.
+- **Commute times.** Every home's commute is timed along its workers'
+  trips, by the quickest way (car, highway, bus, tram, metro, train, boat
+  or on foot), slowed by traffic. People walk when it is quicker than
+  getting the car out. Long commutes put people off a place. See it in the
+  inspector, in **View > Data layer > Commute time**, and in the panel
+  (average, and how people go).
+- **Education, health and age.** The people of each home are children,
+  adults and elderly: they grow up, grow old, are born and die.
+  - Schools teach the children within their places and their reach, high
+    schools and universities the adults, museums anyone; people moving in
+    bring some schooling of their own. Educated neighbourhoods draw the
+    middle class and the well-off, and the well-off draw the best jobs.
+  - Hospitals care for people within their places; dirty air harms them.
+    Health lengthens lives and puts more people to work.
+  - The panel's *Ages, schooling, health* part shows an age pyramid,
+    schooling and health over time, and whether there are places enough at
+    school and in hospital. **View > Data layer** has *Schooling* and
+    *Health of the people*; the 📈 Graphs have *Classes*, *Caps*,
+    *Commute* and *People* presets.
+
+- **From the command line:** `--mechanics all|none|classes,caps,commute,cohorts`
+  chooses them for the game, `opencity-cli new` and `opencity-cli simulate`
+  (which then prints a line a year on classes, caps, commutes and the
+  people). `simulate --place school@30,20` builds with a tool before the
+  run, to try a town with and without.
+
+![The City panel with demand by class, the classes and the people](society-panel.png)
 
 ## Fields and mines (before 1800)
 
@@ -487,6 +555,10 @@ opencity-cli region-server --dir my-region --listen 0.0.0.0:8077 --name Emilia -
   ideas, and sends your town's summary back.
 - **The Region window** shows who plays which town. Online you play only
   the town you claimed.
+- **Mechanics:** each town plays with its own (classes, caps, commutes, the
+  people). Commuters and shoppers cross borders without a class; their
+  trade is shared among a town's classes in proportion. Connections to a
+  neighbour lift the neighbour-connection cap.
 - **No security:** the server keeps `region.json` and the players' tokens in
   its folder. It has no passwords or encryption, so play with people you trust,
   on a network you trust.
@@ -655,7 +727,7 @@ The **📜 Policies** window sets:
 
 ## Seeing the city
 
-- **View > Data layer:** pollution, land value, air quality, noise, water, crime, and fire, police, health and education coverage, drawn over the map.
+- **View > Data layer:** pollution, land value, air quality, noise, water, crime, and fire, police, health and education coverage, drawn over the map; with the society mechanics, desirability per class, commute time, schooling and health too.
 - **🔀 Network (V):** arcs from each sender to each receiver, coloured by resource. You can:
   - filter by resource and hide small flows;
   - list the busiest links and the biggest shortages;

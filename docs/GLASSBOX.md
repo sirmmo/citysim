@@ -93,7 +93,12 @@ end
 ```
 
 `test global <X>` reads last tick's production of resource *X*, or else the
-metric *X*; `test global demand.<zone>` reads a zone's demand (*citysim*).
+metric *X*; `test global demand.<zone>` reads a zone's demand (*citysim*), and
+`people.schooling`, `people.health` and `people.commute` the people's mean
+schooling, health and commute when the city plays with them (*citysim*, see
+[RULES.md](RULES.md#society)). A zone rule's `test map` and a unit rule's
+`map … atLeast` can read the society maps (`people.schooling`,
+`desire.high`…) like layers; map rules read layers only.
 Zone rules leave alone the plots that rest after their building was abandoned. Zone rules run alongside the demand-driven growth of the rules
 file. Set `base_demand` to 0 and leave a density's demand terms empty to let
 zone rules alone decide what gets built.

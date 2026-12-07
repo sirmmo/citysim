@@ -983,6 +983,223 @@ first stance. Saves keep both.
 | `modern` | Property, sales, business (9 %, 0-20 %) | Transport (car city, walkable centres), Energy (efficiency drive, atomic age), Education (free schooling, night classes), Growth (open city, strict zoning) |
 | `pre-industrial` | Hearth tax (5 %), market tolls (8 %), guild dues (6 %) | Labour (festivals, long hours), Provision (feasts, thrift), Gates (open gates, town watch) |
 
+## Society
+
+Four **mechanics** in the spirit of the classic city builders, each one a
+section of the rules and each one switched on or off per city:
+
+| Mechanic | Rules | What it does |
+|---|---|---|
+| Wealth classes | `[[class]]`, `[classes]` | homes and jobs have a class, with its own demand, taxes, needs and desirability |
+| Demand caps | `[[cap]]` | a zone's demand stops at a cap until amenities lift it |
+| Commute times | `[commute]` | each home's average trip to work, with traffic; people walk when it is quicker |
+| Education, health and age | `[cohorts]`, `teaches`, `heals` | children, adults and elderly; schooling, health, births and deaths |
+
+- **On or off:** a new city plays with every mechanic its rules describe
+  (the **Mechanics** list of the New City dialog unticks them). **City >
+  Mechanics…** (the ⚙ button in the City panel, or File > Mechanics…)
+  switches them later; `--mechanics all|none|classes,caps,commute,cohorts`
+  does the same for the game and for `opencity-cli new` and `simulate`.
+- **Old saves:** cities saved before 0.2.90 load with all four off and play
+  exactly as they did: with the mechanics off the engine does not look at
+  these sections. The choice is saved with the city (`mechanics`); a save
+  with them all off is written as before.
+- **Rules without them:** a rules file without a section has no such
+  mechanic, whatever the switches say.
+
+Both shipped rule sets describe all four.
+
+### Wealth classes and desirability
+
+```toml
+[classes]
+matched = ["workers"]      # jobs hire people of their own class (agent resources)
+overqualified = true       # then richer people, when their own are short
+underqualified = 0.5       # then poorer ones, for at most this share of the places
+settle = 0.35              # desirability (0..1) a class needs to settle on a plot
+margin = 0.1               # how much more a richer class must want it to move in
+patience = 6               # checks in a row before a building changes class
+every = 25                 # ticks between checks
+zones = []                 # zones whose buildings have a class (empty: all)
+scale = { land_value = 12, pollution = 30, crime = 10 }   # the value of a term counted as full
+
+[[class]]
+id = "high"
+name = "Well-off"
+colour = [0.45, 0.55, 1.0]
+share = 0.2                # its part of the demand that is not told apart by class
+tax_sensitivity = 1.4      # a factor on each tax's demand and satisfaction per point
+produce = { residents = 0.8, workers = 0.85, shoppers = 1.3, taxes = 1.9 }   # factors on what its buildings make
+needs = { power = 1.2, water = 1.2 }                                       # and on what they need
+requires = { crime = { max = 4 }, "people.schooling" = { min = 40 } }      # where it can live and work
+desirability.residential = { base = 0.3, land_value = 0.6, waterside = 0.25, pollution = -0.8, "people.commute" = -0.3, "people.schooling" = 0.2 }
+desirability.industrial = { base = 0.1, workforce = 0.45, pollution = -0.5, "people.schooling" = 0.35 }
+```
+
+- **Every zone building has a class.** A plot that develops takes one of
+  the classes that want to come (their demand) and score the place at least
+  `settle`, more likely the more they want it. A building standing when
+  classes are switched on gets the class that wants its place most.
+- **Desirability** is a score from 0 to 1 per class and per place, from the
+  class's weights for the zone there (residential for empty land). Each term
+  is a value divided by its `scale` (a layer's `max` if not given), kept
+  between 0 and 1, times its weight:
+  - `base`: always 1;
+  - any map layer: land value, pollution, crime, noise, coverage…;
+  - `waterside`: 1 on the shore, down to 0 seven tiles inland;
+  - `workforce` and `customers` (for jobs): workers of the class and
+    shoppers living within a short trip, against the most anywhere;
+  - `people.commute`, `people.schooling`, `people.health`: what the people
+    living around are like (see below). A term whose mechanic is off counts
+    as middling (0.5).
+- **Classes by class:** their `produce` and `needs` factors scale what their
+  buildings make and need; `requires` adds map conditions (society maps
+  included).
+- **Jobs and workers:** a job takes workers of its own class first, then of
+  richer classes (`overqualified`), then poorer ones for at most
+  `underqualified` of its places. Services, which have no class, take
+  anyone.
+- **Demand by class:** each zone's demand terms, with each class's own
+  balances of the resources sent by agents (open jobs of its class, its
+  jobless, its shoppers with nowhere to go…), and `share` of the rest (the
+  base demand, policies). Tax rates are set per class (the Policies window
+  shows a slider per class under each tax); a point above the default
+  changes the class's demand and its buildings' satisfaction by the tax's
+  `demand` and `satisfaction` times `tax_sensitivity`. A zone grows while
+  any class wants to come, and a building grows a level while its class
+  does.
+- **Gentrification and decline:** every `every` ticks a building whose
+  next richer class finds the place at least `settle + margin` desirable,
+  can live there and wants to come, counts a step up; one whose class no
+  longer finds it `settle` (or whose conditions fail) counts a step down,
+  if the next poorer class wants it. After `patience` steps in a row the
+  building changes class (twice as fast when its class cannot live there).
+- **Nobody wants it:** a building whose place no class that can live there
+  finds `settle` desirable loses satisfaction, down to half, and empties
+  in time.
+- **Regions:** commuters and shoppers trade with the neighbours as before,
+  without a class: what the gates bring in or take out is shared among the
+  classes in proportion to their own balances. Classes do not cross
+  borders (yet).
+
+### Demand caps
+
+```toml
+[[cap]]
+id = "recreation"
+name = "Parks and recreation"
+zones = ["residential"]
+classes = []                  # the classes it caps (empty: the whole zone)
+counts = "residents"          # what it measures (default: residents for homes, jobs for the rest)
+base = 1500                   # what the zone may hold with nothing that lifts it
+lifts = { park = 300, stadium = 3000 }   # per working building, times its satisfaction
+connections = 0               # per road or railway leaving the map
+advice = "Residents want somewhere to go: build parks, a stadium or an amusement park."
+```
+
+- A zone (or the classes a cap names) **holds** what its buildings make of
+  `counts` (or need of it: jobs are the workers a works needs), as the
+  rules write it with the class factors.
+- Within 15% of the cap, the zone's positive demand falls in a straight
+  line, to nothing at the cap. The tightest cap binds.
+- The City panel shows each zone's (and class's) cap under its demand bar,
+  orange when it holds demand back; the news window says which and what
+  lifts it. Caps naming classes are left out when the city has no classes.
+- **Shipped:** parks and recreation for homes; culture for the well-off
+  (museums, the opera, the university); business links for shops and
+  offices (airport, station, landmarks); freight for industry (seaport,
+  station, harbour); and connections to the neighbours for all. Before
+  1800: wells and greens, fairs and travellers (the quay, the town hall),
+  the carriage of goods (the quay, the granary), and roads to the
+  neighbours.
+
+### Commute times
+
+```toml
+[commute]
+resource = "workers"   # the agent resource whose trips are commutes
+minutes = 1.5          # minutes per street tile of trip
+max = 60               # minutes at full colour, and the worst for desirability
+walk = 0.4             # speed on foot, in street speeds (0: nobody chooses to walk)
+park = 3               # street tiles of time lost getting the car out and parking it
+```
+
+- **Time:** a commute takes what the trip takes in the agent step (by road
+  slowed by traffic, by highway, train, boat, tram, bus or metro, whichever
+  is quickest), plus `park` by car. With `walk`, people go on foot when
+  that is quicker: no car, no traffic. Each home (and each workplace)
+  keeps its people's average, smoothed over the days.
+- **Costs nothing extra:** it is read off the trips the engine routes
+  anyway (no second routing), so a large city runs at the same speed.
+- **Desirability:** `people.commute` is the homes' commute on their own
+  tiles and the average of the homes around elsewhere: a long commute puts
+  a class off.
+- **Shown:** the inspector (minutes), View > Data layer > *Commute time*,
+  the City panel (average and how people go), and the graphs (*Commute*).
+
+### Education, health and age
+
+```toml
+[cohorts]
+every = 20                 # ticks between steps (a year is the city's year)
+start = [0.22, 0.62, 0.16] # newcomers: children, adults, elderly
+childhood = 18             # years
+working = 45               # years
+life = [62, 86]            # life expectancy at health 0 and 100
+births = 0.025             # children a year per adult
+turnover = 0.06            # share of the people moving house a year
+newcomers = 30             # their schooling (0..100)
+schooling = "education"    # the coverage layer of schools
+care = "health"            # the coverage layer of care
+air = { pollution = 20, "AirQuality.pm10" = 15 }   # health lost where a layer is at its max
+base_health = 40           # health with no care at all
+workers = "workers"        # what homes make that is their workforce
+elderly_work = 0.2         # share of the elderly still at work
+
+[[unit]]
+id = "school"
+teaches = { children = 400 }   # places by age group: children, adults, all
+[[unit]]
+id = "hospital"
+heals = 1500                   # people it can care for
+```
+
+- **The people of each home** are shares of children, adults and elderly.
+  Children grow up after `childhood` years, adults grow old after
+  `working`, the elderly die by their life expectancy (`life`, by health);
+  adults have children. A home keeps its size: births and deaths shift its
+  shares.
+- **Schooling** (0 to 100): children learn up to the school coverage where
+  they live times the share of places (`teaches` of the working schools,
+  half of the `all` places of museums) to go round; grown-up children bring
+  it into the adults; adults learn at colleges (`adults` places); people
+  moving in and out bring `newcomers`' schooling.
+- **Health** (0 to 100): `base_health`, up to 100 with care coverage times
+  the share of hospital places, less `air` where the air is dirty. It sets
+  life expectancy.
+- **Workforce:** a home makes workers by its share of adults (and
+  `elderly_work` of the elderly) against newcomers', times 0.8 to 1.2 by
+  health.
+- **The hook for rules:** `people.schooling` and `people.health` are
+  society maps that any unit (or class) can `require`, like a layer:
+  `requires = { "people.schooling" = { min = 50 } }` needs educated people
+  around. On a home they are its own adults; elsewhere the average of the
+  homes around (a short commute). Zone rules can test the city-wide
+  values (`test global people.schooling greater 40`). With the mechanic off
+  such requirements hold.
+- **Shown:** the City panel (*Ages, schooling, health*: an age pyramid,
+  schooling and health with their course, places at school and in
+  hospital), View > Data layer > *Schooling* and *Health of the people*,
+  the inspector, and the graphs (*People*).
+
+### Society maps
+
+`desire.<class>`, `people.commute`, `people.schooling` and `people.health`
+are worked out every 10 ticks from the city (they are not saved). View >
+Data layer lists them after the rules' layers, and `requires` can name
+them. With their mechanic off they do not exist and conditions on them
+hold.
+
 ## Playing
 
 * The zone tools show a **Low / Medium / High** density switch.
@@ -1123,7 +1340,15 @@ policy_set = "my_policies"         # policies/my_policies.toml (optional)
 [[tax]]                            # id, name, description, resource, zones, rate, range, demand, satisfaction
 [[policy]]                         # id, name, description
   [[policy.stance]]                # id, name, description, requires, bonus, needs, demand, kinds, traffic, satisfaction, cost
+[classes]                          # matched, overqualified, underqualified, zones, scale, settle, margin, patience, every
+[[class]]                          # id, name, description, colour, share, produce, needs, requires, desirability, tax_sensitivity
+[[cap]]                            # id, name, zones, classes, counts, base, lifts, connections, advice
+[commute]                          # resource, minutes, max, walk, park
+[cohorts]                          # year, every, start, childhood, working, life, births, turnover, newcomers, schooling, care, air, base_health, workers, elderly_work
 ```
+
+Units can also have `teaches` (school places by age group) and `heals`
+(people cared for), read by `[cohorts]` (see [Society](#society)).
 
 A tech tree file holds `name`, `description` and `[[tech]]` entries; a
 policy file holds `name`, `description`, `[[tax]]` and `[[policy]]`. Both
