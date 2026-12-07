@@ -762,7 +762,7 @@ fn tech_blocks(bands: usize, blocks: u32) -> Vec<(u32, u32)> {
 /// clean land, where high-tech can settle.
 fn zone_tech_park(c: &mut City) {
     let blocks = (c.width() - 6) / 11;
-    let bands = ((c.length() - 14) / 4) as usize;
+    let bands = ((c.length() - 17) / 4) as usize;
     for (k, b) in tech_blocks(bands, blocks) {
         let (w0, l) = (2 + 11 * b, 9 + 4 * k);
         let end = match city_service(k, b) {
@@ -820,7 +820,8 @@ fn city_town_sized(mechanics: Mechanics, short: bool, seed: u64, bands: usize, b
     let width = 6 + 11 * blocks;
     let top = 8u32;
     let bottom = top + 4 * bands as u32;
-    let len = bottom + 6;
+    // Six rows of parkland by the lake, room for a university.
+    let len = bottom + 9;
     let mut t = Terrain::flat(width, len);
     t.level_area(0, len - 2, width - 1, len - 1, -1); // the lake
     let mut c = City::new(t, None, Footprints::builtin(), seed);
@@ -933,8 +934,9 @@ fn city_town_sized(mechanics: Mechanics, short: bool, seed: u64, bands: usize, b
             }
         }
     }
-    // Parks by the lake, with room between them for what the city earns.
-    for w in (3..2 + 11 * blocks).step_by(4) {
+    // Parks by the lake, with room between them for what the city earns
+    // (and in the middle for a university).
+    for w in (3..2 + 11 * blocks).step_by(4).filter(|w| !(24..36).contains(w)) {
         let _ = c.apply_tool(Tool::Park, (w, bottom + 1), (w, bottom + 1));
     }
     if !failed.is_empty() {
@@ -1037,10 +1039,10 @@ fn high_tech_emerges_where_people_are_schooled() {
 /// Where a town builds what it earns: free tiles by the lake or east.
 fn landmark_spots(c: &City, id: &str) -> Vec<(u32, u32)> {
     if c.width() != 44 {
-        // By the lake, then down the east edge; the university on the
-        // open land by the utilities.
-        let lake = (0..c.width()).flat_map(|w| [(w, c.length() - 5), (w, c.length() - 4)]);
-        let big = if c.width() > 60 { vec![(53, 1)] } else { Vec::new() };
+        // By the lake, then down the east edge; the university in the
+        // middle of the lakeside.
+        let lake = (0..c.width()).flat_map(|w| [(w, c.length() - 8), (w, c.length() - 7)]);
+        let big = if c.width() > 60 { vec![(27, c.length() - 8)] } else { Vec::new() };
         big.into_iter().filter(|_| id == "university").chain(lake).chain((9..c.length()).map(|l| (c.width() - 2, l))).collect()
     } else {
         (0..c.length()).flat_map(|l| [(34, l), (36, l), (38, l), (40, l)]).collect()
