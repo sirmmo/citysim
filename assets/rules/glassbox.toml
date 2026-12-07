@@ -2001,9 +2001,9 @@ name = "Shops and services"
 description = "Snack bars, shops, restaurants and hotels: customers from round about."
 colour = [1.0, 0.55, 0.7]
 zone = "commercial"
-share = 0.75
+share = 0.9
 units = [["shop_1", "shop_2", "shop_3"], ["store_1", "store_2", "store_3"], ["store_3", "mall_1"]]
-desirability = { base = 0.5, customers = 0.5, land_value = 0.1, crime = -0.15 }
+desirability = { base = 0.55, customers = 0.5, land_value = 0.1, crime = -0.15 }
 classes = ["low", "middle"]
 
 [[branch]]
@@ -2012,10 +2012,11 @@ name = "Offices"
 description = "Insurers, banks, office blocks and towers: business, for the middle classes and the well-off."
 colour = [0.5, 0.55, 0.95]
 zone = "commercial"
-share = 0.25
+share = 0.1
 units = [["office_small", "bank_branch"], ["office_block", "mall_2"], ["mall_2", "mall_3"]]
-demand = [{ resource = "workers", from = "undelivered", class = "middle", weight = 0.15 }, { resource = "workers", from = "undelivered", class = "high", weight = 0.3 }]
-desirability = { base = 0.2, land_value = 0.45, workforce = 0.4, customers = 0.1, crime = -0.3, "people.schooling" = 0.2 }
+demand = [{ resource = "workers", from = "undelivered", class = "middle", weight = 0.02 }, { resource = "workers", from = "undelivered", class = "high", weight = 0.08 }]
+desirability = { base = 0.1, land_value = 0.45, workforce = 0.35, crime = -0.3, "people.schooling" = 0.25 }
+requires = { "people.schooling" = { min = 20 } }
 classes = ["middle", "high"]
 fire_risk = 0.8
 
@@ -2318,7 +2319,7 @@ emits = { "Noise.level" = { amount = 1.0, radius = 2 } }
 [jails]
 layer = "crime"
 coverage = "police_safety"
-arrests = 0.0005
+arrests = 0.002
 release = 0.004
 crowding = 0.6
 crowded = 0.8
@@ -2344,8 +2345,8 @@ max = 5
 # is worn. The water mains wear too (`mains` a year) and leak `leaks` of
 # the water when worn out; renewing them costs `renew` per tile of pipe.
 [ageing]
-wear = { coal_plant = 0.05, nuclear_plant = 0.03, solar_farm = 0.025, fusion_plant = 0.02, wind_turbine = 0.03, pumping_station = 0.05, water_tower = 0.03, water_treatment = 0.04, waterworks = 0.035, incinerator = 0.05 }
-loss = 0.5
+wear = { coal_plant = 0.04, nuclear_plant = 0.025, solar_farm = 0.02, fusion_plant = 0.015, wind_turbine = 0.025, pumping_station = 0.04, water_tower = 0.025, water_treatment = 0.03, waterworks = 0.03, incinerator = 0.04 }
+loss = 0.4
 refurbish = 0.4
 mains = 0.04
 mains_resource = "water"

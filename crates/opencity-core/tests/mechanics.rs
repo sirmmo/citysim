@@ -642,3 +642,194 @@ fn a_pre_industrial_town_plays_with_its_kinds() {
     assert!(!gb.on(&rules).jails, "no jails before 1800");
     assert!(gb.society_maps(&rules).iter().any(|m| m.id == "fire.risk"));
 }
+
+// ------------------------------------------------------------------ balance
+
+/// A planned town (works north, shops, then homes down to parks and a
+/// lake; schools, a hospital, police and fire on the east side), `scale`
+/// times as many rows of blocks. Run the report with
+/// `cargo test --release -p opencity-core --test mechanics -- --ignored --nocapture`.
+fn planned_town(mechanics: Mechanics, rows: u32) -> City {
+    let len = 13 + rows * 12 + 6;
+    let mut t = Terrain::flat(44, len);
+    t.level_area(0, len - 3, 43, len - 1, -1); // the lake
+    let mut c = City::new(t, None, Footprints::builtin(), 21);
+    c.use_rules(Arc::new(rules_named("glassbox")));
+    c.glassbox.as_mut().unwrap().set_mechanics(mechanics);
+    c.research_all();
+    c.fund = 500_000;
+    c.affairs.on = false;
+    // The report follows approval; a vote would stop the clock.
+    c.mayor.elections = false;
+    let bottom = len - 5;
+    c.apply_tool(Tool::Road, (0, 4), (43, 4)).unwrap();
+    for l in (8..=bottom).step_by(4) {
+        c.apply_tool(Tool::Road, (2, l), (42, l)).unwrap();
+        let _ = c.apply_tool(Tool::WaterPipe, (2, l), (42, l));
+    }
+    for w in [2, 21, 42] {
+        c.apply_tool(Tool::Road, (w, 4), (w, bottom)).unwrap();
+        let _ = c.apply_tool(Tool::WaterPipe, (w, 4), (w, bottom));
+    }
+    let _ = c.apply_tool(Tool::WaterPipe, (2, 4), (42, 4));
+    c.apply_tool(Tool::CoalPlant, (4, 1), (4, 1)).unwrap();
+    let _ = c.apply_tool(Tool::PumpingStation, (12, 1), (12, 1));
+    let _ = c.apply_tool(Tool::WaterTreatment, (16, 1), (16, 1));
+    let _ = c.apply_tool(Tool::Dump, (24, 1), (24, 1));
+    c.zone_density = 1;
+    c.apply_tool(Tool::ZoneIndustrial, (3, 5), (41, 7)).unwrap();
+    c.zone_density = 0;
+    c.apply_tool(Tool::ZoneCommercial, (3, 9), (41, 11)).unwrap();
+    for k in 0..rows * 3 {
+        let l = 13 + k * 4;
+        if k % 3 == 2 {
+            c.zone_density = 1;
+            c.apply_tool(Tool::ZoneCommercial, (3, l), (20, l + 2)).unwrap();
+            c.zone_density = 0;
+        } else {
+            c.apply_tool(Tool::ZoneResidential, (3, l), (20, l + 2)).unwrap();
+        }
+        c.apply_tool(Tool::ZoneResidential, (22, l), (30, l + 2)).unwrap();
+        // Services on the east side.
+        let tools = [Tool::School, Tool::Hospital, Tool::PoliceDept, Tool::FireDept, Tool::HighSchool, Tool::Park];
+        let _ = c.apply_tool(tools[k as usize % tools.len()], (33, l), (33, l));
+        let _ = c.apply_tool(Tool::Park, (39, l), (39, l));
+    }
+    for w in (3..28).step_by(2) {
+        let _ = c.apply_tool(Tool::Park, (w, bottom + 1), (w, bottom + 1));
+    }
+    c
+}
+
+/// One line on a town: people, zones, kinds, rewards and deals, jails,
+/// fire, wear, caps.
+fn report(year: u32, c: &City, fires: u32) -> String {
+    let gb = c.glassbox.as_ref().unwrap();
+    let rules = gb.rules().unwrap().clone();
+    let on = gb.on(&rules);
+    let s = &gb.society.stats;
+    let mut line = format!(
+        "{year:>2} people {:>5} R/C/I {:>4}/{:>3}/{:>3} fund {:>7} approval {:.0}%",
+        c.population,
+        c.values.residential,
+        c.values.commercial,
+        c.values.industrial,
+        c.fund,
+        c.mayor.approval * 100.0
+    );
+    if on.cohorts {
+        line += &format!(" | school {:.0}", s.schooling[1]);
+    }
+    if on.branches {
+        let k: Vec<String> = rules.branches.iter().enumerate().map(|(b, d)| format!("{} {}", d.id, s.branch_buildings.get(b).copied().unwrap_or(0))).collect();
+        line += &format!(" | kinds {} turned {}", k.join(" "), s.turned);
+    }
+    if on.caps {
+        let capped: Vec<String> = gb
+            .capped_by(&rules)
+            .iter()
+            .map(|(z, _, k, st)| format!("{}:{} {:.0}/{:.0}", &rules.zones[*z].id[..1], rules.caps[*k].id, st.size, st.limit))
+            .collect();
+        let kinds: Vec<String> = gb
+            .society
+            .branch_caps
+            .iter()
+            .enumerate()
+            .filter(|(_, st)| st.factor < 0.999 && st.cap.is_some())
+            .map(|(b, st)| format!("{}:{} {:.0}/{:.0}", rules.branches[b].id, rules.caps[st.cap.unwrap()].id, st.size, st.limit))
+            .collect();
+        line += &format!(" | capped [{}]", capped.into_iter().chain(kinds).collect::<Vec<_>>().join(", "));
+    }
+    if on.rewards {
+        line += &format!(
+            " | rewards [{}] deals [{}]",
+            gb.rewards.earned.iter().cloned().collect::<Vec<_>>().join(","),
+            gb.rewards.signed.iter().map(|d| d.id.clone()).collect::<Vec<_>>().join(",")
+        );
+    }
+    if on.jails {
+        line += &format!(" | jails {:.0}/{:.0} police {:.0}%", gb.civic.held, gb.civic.cells, gb.civic.police * 100.0);
+    }
+    if on.fire {
+        line += &format!(" | fire risk {:.2}", gb.civic.fire);
+    }
+    line += &format!(" fires {fires}");
+    if on.ageing {
+        let worst = gb.units.values().filter_map(|u| u.condition).fold(1.0f32, f32::min);
+        line += &format!(" | wear worst {:.0}% mains {:.0}%", worst * 100.0, gb.civic.mains.unwrap_or(1.0) * 100.0);
+    }
+    line
+}
+
+/// Runs a town for some years: earned rewards are built, a casino is
+/// signed in the third year, utilities are refurbished at 80%,
+/// and one home in twenty is marked historic.
+fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
+    let start = c.date.year;
+    let mut lines = Vec::new();
+    let (t0, mut ticks, mut fires) = (std::time::Instant::now(), 0u64, 0u32);
+    let w = c.width();
+    while c.date.year < start + years && !c.ousted() {
+        let y = c.date.year;
+        let before = c.glassbox.as_ref().unwrap().tick;
+        c.update(opencity_core::city::MS_PER_DAY);
+        let gb = c.glassbox.as_ref().unwrap();
+        ticks += gb.tick - before;
+        fires += gb.events.iter().filter(|e| e.id == "fire").count() as u32;
+        if c.date.day == 2 {
+            // Rewards earned are built at the first spot that takes them.
+            for p in c.rewards().into_iter().filter(|p| p.earned && p.built < p.limit) {
+                let spot = (0..c.length()).flat_map(|l| [(34, l), (36, l), (38, l), (40, l)]).find(|&at| c.build_landmark(&p.id, at).is_ok());
+                if spot.is_none() {
+                    eprintln!("[{name}] no room for {}", p.id);
+                }
+            }
+            if c.rewards_on() && c.date.year == start + 2 && c.date.month == 1 && c.business_deals().is_empty() {
+                c.trigger_event("casino_offer").unwrap();
+                c.decide(0).unwrap();
+                let _ = (0..c.length()).flat_map(|l| [(36, l), (38, l)]).find(|&at| c.build_landmark("casino", at).is_ok());
+            }
+            let worn: Vec<(u32, u32)> = c.layer.structures().filter(|(p, _)| c.refurbish_cost(p.0, p.1).is_some_and(|x| x.1 < 0.8)).map(|(p, _)| p).collect();
+            for p in worn {
+                let _ = c.refurbish(p.0, p.1);
+            }
+            if c.date.month == 6 && c.date.year == start + 1 {
+                let homes: Vec<(u32, u32)> =
+                    c.layer.structures().filter(|(_, s)| s.code == StructureCode::Residential && s.unit.is_some()).map(|(p, _)| p).collect();
+                for p in homes.iter().step_by(20) {
+                    let _ = c.set_historic(p.0, p.1, true);
+                }
+            }
+        }
+        if c.date.year != y {
+            let line = report(c.date.year - start, &c, fires);
+            eprintln!("[{name}] {line}");
+            lines.push(line);
+        }
+    }
+    let _ = w;
+    lines.push(format!("{:.2} ms a tick over {ticks} ticks", t0.elapsed().as_secs_f64() * 1000.0 / ticks.max(1) as f64));
+    if let Ok(dir) = std::env::var("BALANCE_SAVE") {
+        opencity_core::save::save(&c, std::fs::File::create(format!("{dir}/planned-{name}.ocsave.json")).unwrap()).unwrap();
+    }
+    lines
+}
+
+#[test]
+#[ignore = "a long balance run; prints a report"]
+fn balance_report_0291() {
+    let years: u32 = std::env::var("BALANCE_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(8);
+    // The planned town off, with the mechanics of 0.2.90, and with all;
+    // and a town four times as big, for the caps.
+    let runs = [("off", NONE, 2), ("society", SOCIETY, 2), ("all", Mechanics::ALL, 2), ("big-society", SOCIETY, 8), ("big-all", Mechanics::ALL, 8)];
+    let reports: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = runs.iter().map(|(name, m, rows)| s.spawn(move || (name.to_string(), play(planned_town(*m, *rows), years, name)))).collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for (name, lines) in reports {
+        println!("=== {name}");
+        for l in lines {
+            println!("{l}");
+        }
+    }
+}

@@ -521,7 +521,8 @@ impl BuildingLayer {
         Ok(r)
     }
 
-    fn block_fit_sized(&self, w: u32, l: u32, code: StructureCode, size: (u32, u32), terrain: &Terrain) -> Result<(u8, Rect), BuildError> {
+    /// Where a block of `size` anchored at `(w, l)` goes (see [`Self::block_fit`]).
+    pub fn block_fit_sized(&self, w: u32, l: u32, code: StructureCode, size: (u32, u32), terrain: &Terrain) -> Result<(u8, Rect), BuildError> {
         let mut best: Option<(usize, u8, Rect)> = None;
         let mut out_of_bounds = true;
         for facing in 0..4u8 {

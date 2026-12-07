@@ -12,7 +12,7 @@ use crate::{
     rules::Ruleset,
     sim::{self, SimValues},
     traffic::{find_path, find_route, Vehicle, VehicleKind, Ways, MAX_VEHICLES},
-    Footprints, Sound, StructureCode, Terrain, Tool,
+    Footprints, GraphicCode, Sound, StructureCode, Terrain, Tool,
 };
 
 pub const FUND_START: i64 = 15_000;
@@ -528,15 +528,29 @@ impl City {
     /// Tiles a block structure placed at `(w, l)` would cover, turned to
     /// face the street as building it would.
     pub fn block_rect(&self, code: StructureCode, w: u32, l: u32) -> Rect {
+        // A landmark takes its own building's size.
+        if let Some(size) = self.landmark_size().filter(|_| code == StructureCode::Landmark) {
+            return self.layer.block_fit_sized(w, l, code, size, &self.terrain).map(|(_, r)| r).unwrap_or(Rect::sized(w, l, size.0, size.1));
+        }
         self.layer.block_fit(w, l, code, &self.terrain, &self.footprints).map(|(_, r)| r).unwrap_or_else(|_| {
             let (sw, sl) = BuildingLayer::block_size(code, &self.footprints);
             Rect::sized(w, l, sw, sl)
         })
     }
 
+    /// The size of the building the Landmark tool places now, if any.
+    fn landmark_size(&self) -> Option<(u32, u32)> {
+        let (unit, _) = self.landmark_for(self.landmark.as_deref()?)?;
+        let rules = self.rules()?;
+        Some(self.footprints.size(GraphicCode(rules.units[rules.unit(&unit)?].graphic)))
+    }
+
     /// Whether `tool` would succeed when anchored at `(w, l)` (build preview).
     pub fn can_place(&self, tool: Tool, w: u32, l: u32) -> bool {
         match tool.structure() {
+            Some(code) if code == StructureCode::Landmark => {
+                self.landmark_size().is_some_and(|size| self.layer.block_fit_sized(w, l, code, size, &self.terrain).is_ok())
+            }
             Some(code) if code.is_block() => self.layer.block_fit(w, l, code, &self.terrain, &self.footprints).is_ok(),
             Some(code) => self.layer.can_build(Rect::tile(w, l), code, &self.terrain),
             None => true,

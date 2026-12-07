@@ -314,6 +314,27 @@ impl City {
         if self.can_promise() {
             say("A new term: you can make campaign promises this year (Election).".into(), None);
         }
+        // The mechanics of 0.2.91: rewards to build, deals to place, full
+        // jails, worn utilities.
+        for p in self.rewards().iter().filter(|p| p.earned && p.built < p.limit) {
+            say(format!("The {} is earned: build it from Rewards and deals.", p.name), None);
+        }
+        for d in self.business_deals().iter().filter(|d| d.at.is_none()) {
+            say(format!("{}: place its building within {} months (Rewards and deals).", d.name, d.place_left.unwrap_or(0)), None);
+        }
+        if let (Some(gb), Some(rules)) = (&self.glassbox, self.rules()) {
+            let on = gb.on(rules);
+            if on.jails && gb.civic.cells > 0.0 && gb.civic.held > gb.civic.cells * 0.9 {
+                say("The jails are full: the police lose their grip. Build a police station, or a courthouse.".into(), None);
+            }
+            if on.ageing {
+                let width = self.width();
+                let worst = gb.units.iter().filter_map(|(k, u)| Some((*k, u.condition?))).filter(|(_, c)| *c < 0.5).min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((k, c)) = worst {
+                    say(format!("A utility is worn ({:.0}%) and makes less: refurbish or replace it.", c * 100.0), Some((k % width, k / width)));
+                }
+            }
+        }
         if self.fund < 0 {
             say("The city is in debt: nothing can be built. Raise taxes, cut funding or take a loan (Budget).".into(), None);
         }

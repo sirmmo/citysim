@@ -297,7 +297,7 @@ impl GlassBox {
             .filter_map(|b| {
                 let d = self.branch_wants(b);
                 let want = self.branch_desire(b, i);
-                (d > 0.05 && want >= settle && self.branch_fits(rules, b, i)).then_some((b, d.min(10.0) * want * want))
+                (d > 0.05 && want >= settle && self.branch_fits(rules, b, i)).then_some((b, d * want * want))
             })
             .collect();
         let total: f32 = fit.iter().map(|f| f.1).sum();
