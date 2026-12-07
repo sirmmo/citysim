@@ -2099,15 +2099,23 @@ fn saves_survive_rules_that_gain_units() {
     let ids: Vec<&str> = r.units.iter().map(|u| u.id.as_str()).collect();
     let park = ids.iter().position(|i| *i == "park").unwrap();
     assert_eq!(&ids[park..park + 4], ["park", "high_school", "university", "museum"], "new units follow the old ones");
-    assert_eq!(&ids[ids.len() - 12..ids.len() - 10], ["old_power_station", "capped_landfill"], "relics, in 0.2.77");
-    assert_eq!(&ids[ids.len() - 10..ids.len() - 7], ["mayors_office", "city_hall", "neighbourhood_office"], "government, in 0.2.78");
-    assert_eq!(ids[ids.len() - 2], "citizens_committee", "what follows a fallen government, in 0.2.79");
-    assert_eq!(ids[ids.len() - 1], "tent", "the city builder's start came last");
-    assert_eq!(ids.len(), park + 30, "a unit added to the shipped rules goes at the end, and this test learns its name");
+    // The kinds of business, rewards and deals of 0.2.91 come after the tent.
+    let new = 20;
+    let end = ids.len() - new;
+    assert_eq!(&ids[end - 12..end - 10], ["old_power_station", "capped_landfill"], "relics, in 0.2.77");
+    assert_eq!(&ids[end - 10..end - 7], ["mayors_office", "city_hall", "neighbourhood_office"], "government, in 0.2.78");
+    assert_eq!(ids[end - 2], "citizens_committee", "what follows a fallen government, in 0.2.79");
+    assert_eq!(ids[end - 1], "tent", "the city builder's start came next");
+    assert_eq!(&ids[end..end + 3], ["market_garden", "dairy_farm", "arable_farm"], "farms, in 0.2.91");
+    assert_eq!(ids[ids.len() - 1], "data_centre", "the business deals of 0.2.91 came last");
+    assert_eq!(ids.len(), park + 30 + new, "a unit added to the shipped rules goes at the end, and this test learns its name");
     let old = rules_named("pre-industrial");
     let old_ids: Vec<&str> = old.units.iter().map(|u| u.id.as_str()).collect();
-    assert_eq!(&old_ids[old_ids.len() - 13..old_ids.len() - 7], ["studium", "arena", "theatre", "magistrate", "town_hall", "ward_house"]);
-    assert_eq!(old_ids[old_ids.len() - 1], "tent");
+    let end = old_ids.len() - 18;
+    assert_eq!(&old_ids[end - 13..end - 7], ["studium", "arena", "theatre", "magistrate", "town_hall", "ward_house"]);
+    assert_eq!(old_ids[end - 1], "tent");
+    assert_eq!(old_ids[end], "smithy", "the crafts of 0.2.91 follow it");
+    assert_eq!(old_ids[old_ids.len() - 1], "gaol");
     // From now on a save names its units, and is renumbered on loading
     // under rules that list them otherwise.
     let mut c = City::new(Terrain::flat(40, 24), None, Footprints::builtin(), 3);

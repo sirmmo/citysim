@@ -39,6 +39,16 @@ fn without_society(mut r: Ruleset) -> Ruleset {
         u.teaches.clear();
         u.heals = 0.0;
     }
+    // And without those of 0.2.91.
+    r.branches.clear();
+    r.branch_rules = Default::default();
+    r.neighbour_deals = None;
+    r.rewards.clear();
+    r.business.clear();
+    r.jails = None;
+    r.fire_risk = None;
+    r.ageing = None;
+    r.preservation = None;
     r
 }
 
@@ -78,7 +88,9 @@ fn run(c: &mut City, ticks: usize) {
 fn shipped_rules_describe_every_mechanic() {
     for id in ["glassbox", "pre-industrial"] {
         let r = rules_named(id);
-        assert_eq!(r.supports(), Mechanics::ALL, "{id}");
+        // Before 1800 there is no crime map, so no jails.
+        let all = Mechanics { jails: id == "glassbox", ..Mechanics::ALL };
+        assert_eq!(r.supports(), all, "{id}");
         assert_eq!(r.classes.len(), 3, "{id}");
         assert!(r.units.iter().any(|u| !u.teaches.is_empty()) && r.units.iter().any(|u| u.heals > 0.0), "{id}");
     }

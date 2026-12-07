@@ -557,6 +557,7 @@ graphic = 22
 produce = { taxes = 0.05 }
 needs = { workers = 2, shoppers = 4, food = 2, cart = 0.5 }
 emits = { land_value = { amount = 0.4, radius = 2 } }
+fire_risk = 1.5
 
 [[unit]]
 id = "shop"
@@ -585,6 +586,7 @@ produce = { taxes = 0.2, ideas = 0.6 }
 needs = { workers = 4, shoppers = 12, food = 5, cart = 1.5 }
 emits = { land_value = { amount = 0.6, radius = 2 }, "Noise.level" = { amount = 0.5, radius = 2 } }
 requires = { fire_safety = { min = 1 } }
+fire_risk = 1.5
 
 [[unit]]
 id = "coaching_inn"
@@ -700,6 +702,7 @@ needs = { workers = 14, food = 3, cart = 1 }
 sends = ["goods", "cart"]
 emits = { pollution = { amount = 4.0, radius = 4 } }
 requires = { fire_safety = { min = 1 } }
+fire_risk = 2.5
 
 [[unit]]
 id = "stables"
@@ -710,6 +713,7 @@ produce = { "cart.horse" = 8, taxes = 0.2 }
 needs = { workers = 8, fodder = 6 }
 sends = ["cart"]
 emits = { pollution = { amount = 1.0, radius = 2 } }
+fire_risk = 1.5
 
 [[unit]]
 id = "craft_hall"
@@ -1084,7 +1088,7 @@ id = "greens"
 name = "Wells and greens"
 zones = ["residential"]
 base = 1500
-lifts = { well = 150, arena = 1500, theatre = 400 }
+lifts = { well = 150, arena = 1500, theatre = 400, cathedral = 1500 }
 advice = "Townsfolk want wells, greens and spectacles: build public wells, an arena or a theatre."
 
 [[cap]]
@@ -1092,7 +1096,7 @@ id = "fairs"
 name = "Fairs and travellers"
 zones = ["commercial"]
 base = 500
-lifts = { quay = 300, arena = 200, theatre = 200, town_hall = 250 }
+lifts = { quay = 300, arena = 200, theatre = 200, town_hall = 250, forum = 800 }
 advice = "Trade wants travellers and a fair: a quay, a town hall over the market, spectacles."
 
 [[cap]]
@@ -1100,8 +1104,11 @@ id = "carriage"
 name = "Carriage of goods"
 zones = ["industrial"]
 base = 800
-lifts = { quay = 600, granary = 200 }
+lifts = { quay = 600, granary = 200, guild_hall = 600 }
 advice = "Crafts must send their wares away: build a quay on the water, or a granary."
+# With kinds of crafts it holds what goes by the cartload: the farms, the
+# quarries and the mills.
+branches = ["farms", "quarries", "mills"]
 
 [[cap]]
 id = "neighbours"
@@ -1134,3 +1141,461 @@ air = { pollution = 25 }
 base_health = 30
 workers = "workers"
 elderly_work = 0.3
+
+# ================================================================ 0.2.91
+# More mechanics a town plays with or without (File > New city,
+# City > Mechanics…): kinds of crafts and trade, deals with the
+# neighbours, rewards and offers, fire risk, wear of the wells and stores,
+# and historic preservation. Jails are left out: these rules have no
+# crime map (the watch keeps the peace with its coverage alone). See
+# docs/RULES.md.
+
+# ---------------------------------------------------------------- kinds: units
+# New units go at the end: saves number units by their place.
+[[unit]]
+id = "smithy"
+name = "Smithy"
+description = "A forge, an anvil and a smith who makes everything from nails to ploughshares."
+graphic = 32
+produce = { goods = 4, cart = 1, taxes = 0.06 }
+needs = { workers = 4, food = 1 }
+sends = ["goods", "cart"]
+emits = { pollution = { amount = 1.5, radius = 2 }, "Noise.level" = { amount = 1.0, radius = 2 } }
+fire_risk = 2
+
+[[unit]]
+id = "windmill"
+name = "Windmill"
+description = "Sails on a tower: the grain of the fields ground to flour."
+graphic = 36
+produce = { food = 8, taxes = 0.06 }
+needs = { workers = 2 }
+sends = ["food"]
+follows = "wind"
+
+[[unit]]
+id = "watermill"
+name = "Watermill"
+description = "A wheel on the mill race: flour, and fulled cloth, whatever the weather."
+graphic = 37
+produce = { food = 10, goods = 2, taxes = 0.1 }
+needs = { workers = 4 }
+sends = ["food", "goods"]
+
+[[unit]]
+id = "weavers_shop"
+name = "Weavers' shop"
+description = "Looms in a long room, and apprentices learning the trade."
+graphic = 33
+produce = { goods = 6, taxes = 0.12, ideas = 0.3 }
+needs = { workers = 5, food = 1 }
+sends = ["goods"]
+requires = { "people.schooling" = { min = 15 } }
+
+[[unit]]
+id = "printing_house"
+name = "Printing house"
+description = "Presses, type cases and bookbinders: books, bills and almanacs for the whole country."
+graphic = 39
+produce = { goods = 16, taxes = 0.6, ideas = 2, research = 1 }
+needs = { workers = 18, food = 3, cart = 2 }
+sends = ["goods"]
+requires = { "people.schooling" = { min = 25 }, fire_safety = { min = 1 } }
+
+[[unit]]
+id = "scriveners"
+name = "Scriveners"
+description = "Letters, contracts and accounts written for those who cannot."
+graphic = 23
+produce = { taxes = 0.08, ideas = 0.3 }
+needs = { workers = 2, shoppers = 1 }
+emits = { land_value = { amount = 0.5, radius = 2 } }
+
+[[unit]]
+id = "counting_house"
+name = "Counting house"
+description = "A merchant house's clerks, ledgers and strongboxes."
+graphic = 27
+produce = { taxes = 0.4, ideas = 0.6 }
+needs = { workers = 8, shoppers = 3, cart = 1 }
+emits = { land_value = { amount = 1.2, radius = 3 } }
+requires = { police_safety = { min = 1 } }
+
+[[unit]]
+id = "bank_house"
+name = "Bank house"
+description = "Bills of exchange and letters of credit, under a painted ceiling."
+graphic = 28
+produce = { taxes = 0.9, ideas = 1 }
+needs = { workers = 14, shoppers = 4, cart = 2 }
+emits = { land_value = { amount = 2.5, radius = 5 } }
+requires = { police_safety = { min = 1 }, education = { min = 1 } }
+
+# ---------------------------------------------------------------- kinds
+# Kinds of crafts and trade (`[[branch]]`; see the modern rules for how
+# they work). Guild crafts take over from the quarries and smithies as the
+# townsfolk learn their letters.
+[branches]
+settle = 0.3
+margin = 0.1
+patience = 6
+every = 25
+
+[[branch]]
+id = "farms"
+name = "Farms"
+description = "Fields, farms and farmsteads on the good land."
+colour = [0.55, 0.8, 0.3]
+zone = "industrial"
+share = 0.35
+units = [["grain_field", "farm"], ["farm", "farmstead"], ["farmstead"]]
+demand = [{ resource = "food", from = "unmet", weight = 0.3 }]
+desirability = { base = 0.55, fertility = 0.45, land_value = -0.3, pollution = -0.2 }
+classes = ["labourers"]
+fire_risk = 1.2
+
+[[branch]]
+id = "quarries"
+name = "Quarries and mines"
+description = "Stone and ore dug where the hills give them: dust, noise and labourers."
+colour = [0.6, 0.5, 0.4]
+zone = "industrial"
+share = 0.2
+units = [["quarry"], ["quarry", "mine", "stone_works"], ["mine", "stone_works"]]
+desirability = { base = 0.35, ore = 0.6, land_value = -0.2 }
+classes = ["labourers"]
+
+[[branch]]
+id = "mills"
+name = "Mills"
+description = "Windmills on the heights and watermills on the races: flour for the bakers."
+colour = [0.95, 0.85, 0.45]
+zone = "industrial"
+share = 0.15
+units = [["windmill"], ["windmill", "watermill"], ["watermill"]]
+demand = [{ resource = "food", from = "unmet", weight = 0.2 }]
+desirability = { base = 0.4, waterside = 0.4, land_value = -0.15 }
+classes = ["labourers", "artisans"]
+
+[[branch]]
+id = "workshops"
+name = "Smithies and workshops"
+description = "Smiths, founders and stables: work for the artisans, and smoke."
+colour = [0.75, 0.45, 0.3]
+zone = "industrial"
+share = 0.2
+units = [["smithy"], ["smithy", "stables"], ["stables", "foundry"]]
+demand = [{ resource = "goods", from = "unmet", weight = 0.2 }, { resource = "workers", from = "undelivered", class = "artisans", weight = 0.2 }]
+desirability = { base = 0.55, workforce = 0.4, land_value = -0.2 }
+classes = ["labourers", "artisans"]
+fire_risk = 1.8
+
+[[branch]]
+id = "guilds"
+name = "Guild crafts"
+description = "Weavers, printers and the craft halls of the guilds: skilled, clean work for those who learnt their letters."
+colour = [0.45, 0.6, 1.0]
+zone = "industrial"
+share = 0.1
+units = [["weavers_shop"], ["weavers_shop", "craft_hall"], ["craft_hall", "printing_house"]]
+demand = [{ resource = "workers", from = "undelivered", class = "gentry", weight = 0.3 }, { resource = "workers", from = "undelivered", class = "artisans", weight = 0.1 }]
+desirability = { base = 0.15, "people.schooling" = 0.6, pollution = -0.5, land_value = 0.25, workforce = 0.3 }
+requires = { "people.schooling" = { min = 15 }, pollution = { max = 15 } }
+classes = ["artisans", "gentry"]
+replaces = ["workshops", "quarries"]
+
+[[branch]]
+id = "market"
+name = "Market trade"
+description = "Stalls, bakers, shops, taverns and inns: customers from round about."
+colour = [1.0, 0.55, 0.7]
+zone = "commercial"
+share = 0.8
+units = [["market_stall", "bakery", "shop"], ["covered_market", "tavern", "coaching_inn"], ["caravanserai", "market_square"]]
+desirability = { base = 0.5, customers = 0.5, land_value = 0.1 }
+classes = ["labourers", "artisans"]
+
+[[branch]]
+id = "counting_houses"
+name = "Counting houses"
+description = "Scriveners, merchant houses and banks: the business of the town, for the learned and the rich."
+colour = [0.5, 0.55, 0.95]
+zone = "commercial"
+share = 0.2
+units = [["scriveners"], ["counting_house"], ["bank_house", "exchange"]]
+demand = [{ resource = "workers", from = "undelivered", class = "gentry", weight = 0.3 }]
+desirability = { base = 0.2, land_value = 0.5, workforce = 0.35, customers = 0.1, "people.schooling" = 0.2 }
+classes = ["artisans", "gentry"]
+
+# ---------------------------------------------------------------- deals with the neighbours
+# Towns sell one another grain and the carting away of refuse, along a
+# road across the border (no mains, no power here).
+[neighbour_deals]
+resources = ["food", "waste"]
+prices = { food = 0.03, waste = 0.03 }
+penalty = 0.5
+strikes = 3
+break_fee = 2
+
+# ---------------------------------------------------------------- rewards
+[[reward]]
+id = "column"
+name = "Founder's column"
+description = "A column with the founder on top, where the market roads meet."
+unit = "founders_column"
+population = 400
+approval = 0.5
+cost = 400
+news = "The council raises a column to the town's founder."
+
+[[reward]]
+id = "villa"
+name = "Governor's villa"
+description = "A house with a courtyard and a garden for whoever governs the town."
+unit = "governors_villa"
+population = 1200
+approval = 0.55
+cost = 1200
+news = "The town offers its governor a villa."
+
+[[reward]]
+id = "arch"
+name = "Triumphal arch"
+description = "An arch over the main road, carved with the town's victories, real and imagined."
+unit = "triumphal_arch"
+population = 2000
+approval = 0.6
+cost = 2000
+news = "The townsfolk want an arch to their glory."
+
+[[reward]]
+id = "forum"
+name = "Forum"
+description = "A great square ringed with columns, for business, the courts and the gossip."
+unit = "forum"
+population = 2500
+buildings = { market_square = 1 }
+cost = 3000
+news = "Merchants ask for a forum: the town has earned one."
+
+[[reward]]
+id = "cathedral"
+name = "Cathedral"
+description = "A cathedral with its school: pilgrims, learning and a spire seen from far away."
+unit = "cathedral"
+population = 3500
+approval = 0.5
+cost = 5000
+news = "The town is made a bishop's seat: it may build a cathedral."
+
+[[reward]]
+id = "guild_hall"
+name = "Guild hall"
+description = "A great hall for the guilds: apprentices taught, wares sent far away."
+unit = "guild_hall"
+buildings = { craft_hall = 2 }
+cost = 2500
+news = "The guilds want a hall of their own."
+
+# ---------------------------------------------------------------- business deals
+[[deal]]
+id = "gaming_house"
+name = "Gaming house"
+description = "Dice, cards and wine: the owner pays the town for the licence."
+unit = "gaming_house"
+monthly = 250
+penalty = 6
+downside = "Noise and brawls at night: the watch is busy around it."
+
+[[deal]]
+id = "garrison"
+name = "Garrison"
+description = "The king's soldiers want quarters, and pay for them."
+unit = "garrison"
+monthly = 400
+penalty = 8
+downside = "Soldiers eat the town's grain, and the land around loses value."
+
+[[deal]]
+id = "tannery"
+name = "Tannery"
+description = "Hides from all the country tanned here, for a fee: nobody else will have it."
+unit = "tannery_yard"
+monthly = 300
+penalty = 6
+downside = "A stench for streets around."
+
+[[deal]]
+id = "gaol"
+name = "County gaol"
+description = "The county pays the town to keep its prisoners."
+unit = "gaol"
+monthly = 200
+penalty = 6
+downside = "Land around it loses value (but it brings work, and the watch is stronger)."
+
+[[event]]
+id = "gaming_house_offer"
+name = "A gaming house wants a licence"
+text = "A wine merchant would open a gaming house and pay the town for the licence."
+min_population = 1200
+[[event.choice]]
+label = "Grant the licence"
+text = "the licence is granted."
+effect = { deal = "gaming_house", approval = -1 }
+[[event.choice]]
+label = "Refuse"
+text = "no gaming house here."
+effect = { approval = 1 }
+
+[[event]]
+id = "garrison_offer"
+name = "The king's soldiers need quarters"
+text = "The king's captain asks for land for a garrison, and offers to pay for it."
+min_population = 800
+[[event.choice]]
+label = "Agree"
+text = "the garrison deal is agreed."
+effect = { deal = "garrison", approval = -2 }
+[[event.choice]]
+label = "Refuse"
+text = "the soldiers march on."
+effect = { approval = 1 }
+
+[[event]]
+id = "tannery_offer"
+name = "The tanners want a yard"
+text = "Tanners from all over would bring their hides here, to a yard outside the walls, and pay for the right."
+min_population = 600
+[[event.choice]]
+label = "Agree"
+text = "the tannery deal is agreed."
+effect = { deal = "tannery", approval = -1 }
+[[event.choice]]
+label = "Refuse"
+text = "the tanners go elsewhere."
+
+[[event]]
+id = "gaol_offer"
+name = "The county needs a gaol"
+text = "The county would pay the town to keep its prisoners in a new gaol."
+min_population = 1000
+[[event.choice]]
+label = "Agree"
+text = "the gaol deal is agreed."
+effect = { deal = "gaol" }
+[[event.choice]]
+label = "Refuse"
+text = "the county builds its gaol elsewhere."
+
+# ---------------------------------------------------------------- landmark units
+[[unit]]
+id = "founders_column"
+name = "Founder's column"
+description = "A column with the founder on top."
+graphic = 368
+approval = 1
+emits = { land_value = { amount = 1.5, radius = 3 } }
+
+[[unit]]
+id = "governors_villa"
+name = "Governor's villa"
+description = "A house round a courtyard, and a garden."
+graphic = 369
+approval = 3
+needs = { upkeep = 0.1 }
+emits = { land_value = { amount = 2.5, radius = 5 } }
+
+[[unit]]
+id = "triumphal_arch"
+name = "Triumphal arch"
+description = "An arch carved with the town's victories."
+graphic = 359
+approval = 2
+emits = { land_value = { amount = 2.0, radius = 4 } }
+
+[[unit]]
+id = "forum"
+name = "Forum"
+description = "A square ringed with columns."
+graphic = 371
+produce = { taxes = 0.3, ideas = 1 }
+needs = { workers = 6, shoppers = 10, upkeep = 0.3 }
+emits = { land_value = { amount = 4.0, radius = 7 } }
+
+[[unit]]
+id = "cathedral"
+name = "Cathedral"
+description = "Nave, spire and a cathedral school."
+graphic = 361
+approval = 3
+needs = { workers = 10, food = 2, upkeep = 0.6 }
+emits = { land_value = { amount = 5.0, radius = 8 }, education = { amount = 6.0, radius = 12 } }
+teaches = { all = 300 }
+
+[[unit]]
+id = "guild_hall"
+name = "Guild hall"
+description = "A great hall of the guilds."
+graphic = 362
+produce = { ideas = 2 }
+needs = { workers = 6, food = 1, upkeep = 0.3 }
+emits = { land_value = { amount = 2.0, radius = 5 }, education = { amount = 4.0, radius = 8 } }
+teaches = { adults = 200 }
+
+[[unit]]
+id = "gaming_house"
+name = "Gaming house"
+description = "Dice, cards, wine and brawls."
+graphic = 372
+produce = { taxes = 0.2 }
+needs = { workers = 4, food = 1 }
+emits = { "Noise.level" = { amount = 2.0, radius = 3 }, police_safety = { amount = -4.0, radius = 6 }, land_value = { amount = -1.0, radius = 3 } }
+
+[[unit]]
+id = "garrison"
+name = "Garrison"
+description = "Barracks and a drill yard."
+graphic = 373
+approval = -2
+needs = { workers = 10, food = 6 }
+emits = { land_value = { amount = -3.0, radius = 6 }, "Noise.level" = { amount = 3.0, radius = 4 }, police_safety = { amount = 4.0, radius = 6 } }
+
+[[unit]]
+id = "tannery_yard"
+name = "Tannery"
+description = "Pits of lime and bark, and hides drying."
+graphic = 374
+needs = { workers = 5 }
+emits = { pollution = { amount = 6.0, radius = 5 }, land_value = { amount = -3.0, radius = 6 } }
+
+[[unit]]
+id = "gaol"
+name = "Gaol"
+description = "Thick walls and a gatehouse."
+graphic = 375
+needs = { workers = 8, food = 3 }
+emits = { land_value = { amount = -2.0, radius = 5 }, police_safety = { amount = 4.0, radius = 8 } }
+
+# ---------------------------------------------------------------- fire risk
+# Timber and thatch: risk grows faster with age and with crowding.
+[fire_risk]
+disaster = "fire"
+age = 0.1
+level = 0.35
+coverage = 0.5
+max = 5
+
+# ---------------------------------------------------------------- ageing
+# Wells silt up and stores crumble: they give less as they wear, until
+# refurbished. No mains to wear (water comes from wells).
+[ageing]
+wear = { well = 0.04, granary = 0.03, midden = 0.03, quay = 0.02 }
+loss = 0.5
+refurbish = 0.4
+new = 300
+
+# ---------------------------------------------------------------- historic preservation
+[preservation]
+cost = 15
+emits = { land_value = { amount = 1.5, radius = 4 } }
