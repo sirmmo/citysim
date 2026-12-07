@@ -37,6 +37,8 @@ mod roads;
 mod routesui;
 #[cfg(not(target_os = "android"))]
 mod rulesedit;
+#[cfg(not(target_os = "android"))]
+mod societyui;
 mod ui;
 #[cfg(not(target_os = "android"))]
 mod ui_egui;
@@ -145,6 +147,14 @@ struct Args {
     /// Open the news window (screenshots, docs).
     #[arg(long, hide = true)]
     show_news: bool,
+    /// Open the mechanics window (screenshots, docs).
+    #[arg(long, hide = true)]
+    show_mechanics: bool,
+    /// Mechanics to play with: all (a new city's default), none, or a list
+    /// of classes, caps, commute, cohorts. A loaded city keeps its own
+    /// unless this is given.
+    #[arg(long, value_parser = opencity_core::society::Mechanics::parse)]
+    mechanics: Option<opencity_core::society::Mechanics>,
     /// Open the routes window on the first route (screenshots, docs).
     #[arg(long, hide = true)]
     show_routes: bool,
@@ -697,6 +707,9 @@ impl Game {
         let rules = startup().args.game_rules.clone().unwrap_or_else(|| "glassbox".into());
         if let Some(r) = self.rulesets.iter().find(|r| r.id == rules) {
             city.use_rules(r.clone());
+            if let Some(g) = city.glassbox.as_mut() {
+                g.set_mechanics(opencity_core::society::Mechanics::ALL);
+            }
         }
         city.meta.name = Some(link.name.clone());
         city.meta.holding = Some(opencity_core::city::HoldingMeta { key: link.key(), start: city.month_index(), day: link.day });
@@ -784,6 +797,8 @@ impl Game {
             Command::Load(path) => *path != self.save_file(),
             Command::Cheat(_) => !p.cheats,
             Command::SetDisasters(_) | Command::Strike(_) | Command::Event(_) | Command::SetEvents(_) => !p.disaster_menu,
+            // A pack is played as it was made.
+            Command::SetMechanics(_) => true,
             _ => false,
         }
     }
@@ -872,6 +887,9 @@ impl Game {
             new_city_with(params, &self.base_catalog).map(|mut c| {
                 if let Some(rules) = r.region.rules.as_ref().and_then(|id| self.rulesets.iter().find(|x| &x.id == id).cloned()) {
                     c.use_rules(rules);
+                    if let Some(g) = c.glassbox.as_mut() {
+                        g.set_mechanics(opencity_core::society::Mechanics::ALL);
+                    }
                 }
                 c.meta.name = Some(r.town_name(slot));
                 c
@@ -1151,13 +1169,14 @@ impl Game {
         match cmd {
             Command::Act(a) => return self.handle_action(a),
             Command::SetSpeed(s) => self.city.speed = s,
-            Command::NewCity(params, skin, rules, builder) => match new_city_with(params, &self.base_catalog) {
+            Command::NewCity(params, skin, rules, builder, mechanics) => match new_city_with(params, &self.base_catalog) {
                 Ok(mut c) => {
                     if let Some(r) = rules.and_then(|id| self.rulesets.iter().find(|r| r.id == id).cloned()) {
                         c.use_rules(r);
                     }
                     if let Some(g) = c.glassbox.as_mut() {
                         g.builder = builder;
+                        g.set_mechanics(mechanics);
                     }
                     self.overlay = None;
                     // The chosen era/culture dresses the new city (None: modern look).
@@ -1220,6 +1239,28 @@ impl Game {
             Command::SetTax(t, rate) => {
                 if let Some(gb) = self.city.glassbox.as_mut() {
                     gb.set_tax_rate(&t, rate);
+                }
+            }
+            Command::SetClassTax(t, class, rate) => {
+                if let Some(gb) = self.city.glassbox.as_mut() {
+                    gb.set_class_tax_rate(&t, class, rate);
+                }
+            }
+            Command::SetMechanics(m) => {
+                if let Some(gb) = self.city.glassbox.as_mut() {
+                    let before = gb.mechanics;
+                    gb.set_mechanics(m);
+                    for name in opencity_core::society::Mechanics::NAMES {
+                        if before.get(name) != m.get(name) {
+                            let state = if m.get(name) { "on" } else { "off" };
+                            self.say(format!("{}: {state}", opencity_core::society::Mechanics::label(name)));
+                        }
+                    }
+                }
+                // A map of a mechanic now off is no longer drawn.
+                let shown = self.city.rules().map_or(0, |r| r.layers.len() + self.city.glassbox.as_ref().map_or(0, |g| g.society_maps(r).len()));
+                if self.overlay.is_some_and(|o| o >= shown) {
+                    self.overlay = None;
                 }
             }
             Command::SetStance(p, st) => {
@@ -1807,13 +1848,13 @@ impl Game {
         }
         phase(2, t);
         if let (Some(li), Some(gb), Some(rules)) = (self.overlay, &self.city.glassbox, self.city.rules()) {
-            if let Some(def) = rules.layers.get(li) {
+            // A map layer of the rules, or one of the society maps after them.
+            if let Some((c, min, max, values)) = gb.overlay(rules, li) {
                 let w = self.city.width();
                 for l in 0..self.city.length() {
                     for x in 0..w {
-                        let v = gb.layer_value(li, x, l, w) / def.max;
+                        let v = (values.get((l * w + x) as usize).copied().unwrap_or(0.0) - min) / (max - min);
                         if v > 0.03 {
-                            let c = def.colour;
                             self.renderer.draw_data_overlay(&self.city.terrain, x, l, Color::new(c[0], c[1], c[2], (v * 0.75).min(0.75)));
                         }
                     }
@@ -1924,6 +1965,10 @@ async fn main() -> Result<()> {
         if let Some(g) = city.glassbox.as_mut().filter(|_| s.args.builder) {
             g.builder = true;
         }
+        // A new city plays with every mechanic the rules describe.
+        if let Some(g) = city.glassbox.as_mut().filter(|_| s.args.load.is_none()) {
+            g.set_mechanics(opencity_core::society::Mechanics::ALL);
+        }
     }
     attach_saved_rules(&mut city, &rulesets);
     if s.args.demo {
@@ -2001,8 +2046,21 @@ async fn main() -> Result<()> {
     };
     game.apply_skin();
     game.crossings = game.city.crossings();
-    if let (Some(name), Some(rules)) = (&s.args.overlay, game.city.rules()) {
-        game.overlay = rules.layer(name);
+    if let (Some(gb), Some(m)) = (game.city.glassbox.as_mut(), s.args.mechanics) {
+        gb.set_mechanics(m);
+    }
+    if let (Some(name), Some(rules)) = (&s.args.overlay, game.city.rules().cloned()) {
+        // A layer, or a society map (`desire.high`, `people.commute`…).
+        game.overlay = rules.layer(name).or_else(|| {
+            let gb = game.city.glassbox.as_mut()?;
+            // Work the society maps out now, for a screenshot of them.
+            gb.refresh_society(&game.city.layer, &game.city.terrain);
+            gb.society_maps(&rules).iter().position(|m| m.id == *name).map(|k| rules.layers.len() + k)
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    if let (true, Some(ui)) = (s.args.show_mechanics, game.egui.as_mut()) {
+        ui.open_mechanics();
     }
     #[cfg(not(target_os = "android"))]
     if let (Some(id), Some(ui)) = (&s.args.show_new_city, game.egui.as_mut()) {

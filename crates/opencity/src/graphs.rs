@@ -26,6 +26,10 @@ const PRESETS: &[(&str, &[&str])] = &[
     ("Supply", &["Delivered/", "Unmet/"]),
     ("Layers", &["Layer mean/"]),
     ("Metrics", &["Metric/"]),
+    ("Classes", &["Demand by class/", "Classes/"]),
+    ("Caps", &["Caps/", "Demand capped/"]),
+    ("Commute", &["Commute/"]),
+    ("People", &["People/"]),
 ];
 
 pub struct Graphs {

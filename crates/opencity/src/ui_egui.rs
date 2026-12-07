@@ -20,8 +20,13 @@ pub enum Command {
     Act(Action),
     SetSpeed(Speed),
     /// New map, with the skin to dress it in (`None`: classic modern look),
-    /// the rules, and whether it is played in city builder mode.
-    NewCity(MapParams, Option<String>, Option<String>, bool),
+    /// the rules, whether it is played in city builder mode, and the
+    /// mechanics it plays with.
+    NewCity(MapParams, Option<String>, Option<String>, bool, opencity_core::society::Mechanics),
+    /// The mechanics the city plays with (classes, caps, commute, cohorts).
+    SetMechanics(opencity_core::society::Mechanics),
+    /// A tax's rate for one class, in percent.
+    SetClassTax(String, usize, f32),
     /// Zone density for the zone tools (GlassBox rules).
     SetDensity(u8),
     /// Map layer drawn over the city (GlassBox rules).
@@ -183,6 +188,9 @@ pub struct EguiUi {
     new_rules: Option<String>,
     /// City builder mode for the new city (GlassBox rules only).
     new_builder: bool,
+    /// Mechanics for the new city (GlassBox rules only): all by default.
+    new_mechanics: opencity_core::society::Mechanics,
+    show_mechanics: bool,
     path: String,
     import_date: String,
     import_rules: String,
@@ -420,6 +428,8 @@ impl EguiUi {
             new_skin: None,
             new_rules: Some("glassbox".into()),
             new_builder: false,
+            new_mechanics: opencity_core::society::Mechanics::ALL,
+            show_mechanics: false,
             path: String::new(),
             import_date: String::new(),
             import_rules: String::new(),
@@ -557,6 +567,10 @@ impl EguiUi {
         self.show_news = true;
     }
 
+    pub fn open_mechanics(&mut self) {
+        self.show_mechanics = true;
+    }
+
     pub fn open_policies(&mut self) {
         self.show_policies = true;
     }
@@ -634,6 +648,9 @@ impl EguiUi {
         if self.show_policies {
             crate::policies::window(ctx, &mut self.show_policies, view.city, &mut out);
         }
+        if self.show_mechanics {
+            crate::societyui::window(ctx, &mut self.show_mechanics, view.city, &mut out);
+        }
         if self.rules_editor.open {
             let ids: Vec<String> = view.rulesets.iter().map(|r| r.id.clone()).collect();
             let current = view.city.rules().map(|r| r.id.clone());
@@ -680,6 +697,10 @@ impl EguiUi {
                     ui.menu_button("File", |ui| {
                         if ui.button("New city…").clicked() {
                             self.dialog = Dialog::NewCity;
+                            ui.close_menu();
+                        }
+                        if view.city.rules().is_some_and(|r| !r.supports().is_off()) && ui.button("Mechanics…").on_hover_text("Wealth classes, demand caps, commute times, education and health: on or off").clicked() {
+                            self.show_mechanics = true;
                             ui.close_menu();
                         }
                         if ui.button("New scenario…").clicked() {
@@ -899,6 +920,20 @@ impl EguiUi {
                                 if ui.radio(view.overlay == Some(i), &layer.name).clicked() {
                                     out.push(Command::SetOverlay(Some(i)));
                                     ui.close_menu();
+                                }
+                            }
+                            // The society mechanics' maps: desirability by class, commutes, schooling, health.
+                            if let Some(gb) = &view.city.glassbox {
+                                let maps = gb.society_maps(rules);
+                                if !maps.is_empty() {
+                                    ui.separator();
+                                }
+                                for (k, m) in maps.iter().enumerate() {
+                                    let i = rules.layers.len() + k;
+                                    if ui.radio(view.overlay == Some(i), &m.name).clicked() {
+                                        out.push(Command::SetOverlay(Some(i)));
+                                        ui.close_menu();
+                                    }
                                 }
                             }
                         });
@@ -1252,6 +1287,11 @@ impl EguiUi {
                         {
                             self.show_policies = !self.show_policies;
                         }
+                        if !rules.supports().is_off()
+                            && ui.button("⚙ Mechanics").on_hover_text("Wealth classes, demand caps, commute times, education and health: on or off").clicked()
+                        {
+                            self.show_mechanics = !self.show_mechanics;
+                        }
                         if view.city.goals.is_some() && ui.button("🎯 Goals").on_hover_text("The scenario's goals and how they are going").clicked() {
                             self.show_goals = !self.show_goals;
                         }
@@ -1294,6 +1334,10 @@ impl EguiUi {
                         }
                     });
                     part(ui, "Demand", true, &mut |ui| {
+                        // By class, with what caps it, when the city plays with them.
+                        if crate::societyui::demand(ui, gb, rules) {
+                            return;
+                        }
                         let max = gb.demand.iter().cloned().fold(1.0f32, f32::max);
                         for (z, d) in rules.zones.iter().zip(&gb.demand) {
                             ui.horizontal(|ui| {
@@ -1303,6 +1347,12 @@ impl EguiUi {
                             ui.add(egui::ProgressBar::new((d / max).clamp(0.0, 1.0)).desired_height(6.0));
                         }
                     });
+                    if gb.on(rules).classes {
+                        part(ui, "Classes", true, &mut |ui| crate::societyui::classes(ui, gb, rules));
+                    }
+                    if gb.on(rules).cohorts || gb.on(rules).commute {
+                        part(ui, "Ages, schooling, health", true, &mut |ui| crate::societyui::people(ui, gb, rules));
+                    }
                     if rules.people.is_some() {
                         part(ui, "People", true, &mut |ui| {
                             egui::Grid::new("people").num_columns(2).show(ui, |ui| {
@@ -1481,6 +1531,7 @@ impl EguiUi {
                     }
                     if let (Some(gb), Some(rules), Some(u)) = (&city.glassbox, rules, s.unit) {
                         unit_details(ui, city, gb, rules, u as usize, origin);
+                        crate::societyui::unit(ui, city, gb, rules, origin);
                         crate::network::unit_links(ui, city, gb, rules, origin, out);
                     } else if !s.code.is_path() {
                         ui.label(format!("Level {}", info.level));
@@ -1581,6 +1632,16 @@ impl EguiUi {
                     if self.new_rules.is_some() {
                         ui.checkbox(&mut self.new_builder, "City builder")
                             .on_hover_text("Plots start as tents and grow as far as their needs are met: the density you paint no longer matters.");
+                        let supports = self.new_rules.as_ref().and_then(|id| view.rulesets.iter().find(|r| &r.id == id)).map(|r| r.supports());
+                        if let Some(supports) = supports.filter(|s| !s.is_off()) {
+                            egui::CollapsingHeader::new("Mechanics")
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    crate::societyui::checkboxes(ui, &mut self.new_mechanics, supports);
+                                })
+                                .header_response
+                            .on_hover_text("What the city plays with: wealth classes, demand caps, commute times, education and health. All on by default; City > Mechanics changes them later.");
+                        }
                     }
                     ui.separator();
                     let m = &mut self.new_map;
@@ -1639,6 +1700,7 @@ impl EguiUi {
                                 self.new_skin.clone(),
                                 self.new_rules.clone(),
                                 self.new_builder && self.new_rules.is_some(),
+                                self.new_mechanics,
                             ));
                             close = true;
                         }
@@ -2017,15 +2079,15 @@ fn unit_details(ui: &mut egui::Ui, city: &City, gb: &opencity_core::glassbox::Gl
             ui.end_row();
         }
         for (l, b) in &def.requires {
-            let li = rules.layer(l).unwrap();
-            let v = gb.layer_value(li, origin.0, origin.1, city.width());
-            let ok = !(b.min.is_some_and(|m| v < m) || b.max.is_some_and(|m| v > m));
+            // A requirement on a society map whose mechanic is off holds.
+            let i = (origin.1 * city.width() + origin.0) as usize;
+            let Some((v, ok)) = crate::societyui::requirement(gb, rules, l, i, b) else { continue };
             let bound = match (b.min, b.max) {
                 (Some(a), _) => format!("≥ {a}"),
                 (_, Some(a)) => format!("≤ {a}"),
                 _ => String::new(),
             };
-            ui.label(format!("{} {bound}", rules.layers[li].name));
+            ui.label(format!("{} {bound}", crate::societyui::map_name(rules, gb, l)));
             ui.label(RichText::new(format!("{v:.1}")).monospace().color(if ok { Color32::from_rgb(110, 210, 110) } else { Color32::from_rgb(230, 120, 100) }));
             ui.end_row();
         }

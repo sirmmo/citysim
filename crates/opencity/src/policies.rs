@@ -16,6 +16,15 @@ pub fn window(ctx: &egui::Context, open: &mut bool, city: &City, out: &mut Vec<C
             if !rules.taxes.is_empty() {
                 ui.label(RichText::new("Taxes").heading().size(15.0).color(Color32::from_rgb(200, 180, 120)));
                 for t in &rules.taxes {
+                    // With wealth classes, a tax on classed zones has a rate per class.
+                    let classed = gb.on(rules).classes
+                        && rules.zones.iter().enumerate().any(|(z, zone)| rules.classed_zone(z) && (t.zones.is_empty() || t.zones.contains(&zone.id)));
+                    if classed {
+                        ui.label(RichText::new(&t.name).strong()).on_hover_text(&t.description);
+                        crate::societyui::class_taxes(ui, gb, rules, t, out);
+                        ui.add_space(4.0);
+                        continue;
+                    }
                     let mut rate = gb.tax_rate(rules, &t.id);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&t.name).strong()).on_hover_text(&t.description);
