@@ -36,7 +36,9 @@ enum Command {
         #[arg(long)]
         game_rules: Option<String>,
         /// Mechanics to play with (GlassBox rules): `all` (the default for
-        /// a new city), `none`, or a list of classes, caps, commute, cohorts.
+        /// a new city), `none`, or a list of classes, caps, commute,
+        /// cohorts, branches, deals, rewards, jails, fire, ageing,
+        /// preservation.
         #[arg(long, value_parser = parse_mechanics, default_value = "all")]
         mechanics: Mechanics,
         #[arg(short, long)]
@@ -83,12 +85,14 @@ enum Command {
         #[arg(long = "event", value_name = "ID")]
         trigger: Vec<String>,
         /// Mechanics to play with (GlassBox rules): `all`, `none`, or a list
-        /// of classes, caps, commute, cohorts. Default: all for a new city,
+        /// of classes, caps, commute, cohorts, branches, deals, rewards,
+        /// jails, fire, ageing, preservation. Default: all for a new city,
         /// as saved for a loaded one.
         #[arg(long, value_parser = parse_mechanics)]
         mechanics: Option<Mechanics>,
         /// Build with a tool before the run: `TOOL@W,L` or `TOOL@W,L,W2,L2`
-        /// (repeatable; tool ids as in the game, e.g. school, park, road).
+        /// (repeatable; tool ids as in the game, e.g. school, park, road;
+        /// `landmark=ID@W,L` for an earned reward or a signed deal).
         #[arg(long = "place", value_name = "TOOL@W,L")]
         place: Vec<String>,
     },
@@ -332,6 +336,32 @@ fn society_line(city: &City) -> Option<String> {
             s.cohorts[0], s.cohorts[1], s.cohorts[2], s.schooling[0], s.schooling[1], s.health, s.life
         ));
     }
+    if on.branches {
+        let kinds: Vec<String> = rules
+            .branches
+            .iter()
+            .enumerate()
+            .map(|(b, def)| format!("{} {}({:.0})", def.id, s.branch_buildings.get(b).copied().unwrap_or(0), gb.branch_wants(b)))
+            .collect();
+        parts.push(format!("kinds {} turned {}", kinds.join(" "), s.turned));
+    }
+    if on.rewards {
+        let deals: Vec<String> = gb.rewards.signed.iter().map(|d| format!("{}{}", d.id, if d.at.is_some() { "" } else { "?" })).collect();
+        parts.push(format!("rewards [{}] deals [{}]", gb.rewards.earned.iter().cloned().collect::<Vec<_>>().join(","), deals.join(",")));
+    }
+    if on.jails {
+        parts.push(format!("jails {:.0}/{:.0} police {:.0}%", gb.civic.held, gb.civic.cells, gb.civic.police * 100.0));
+    }
+    if on.fire {
+        parts.push(format!("fire risk {:.2}", gb.civic.fire));
+    }
+    if on.ageing {
+        let worst = gb.units.values().filter_map(|u| u.condition).fold(1.0f32, f32::min);
+        parts.push(format!("wear: worst {:.0}% mains {:.0}%", worst * 100.0, gb.civic.mains.unwrap_or(1.0) * 100.0));
+    }
+    if on.preservation {
+        parts.push(format!("historic {}", gb.units.values().filter(|u| u.historic).count()));
+    }
     Some(format!("      {}", parts.join(" | ")))
 }
 
@@ -467,6 +497,14 @@ fn main() -> Result<()> {
             }
             for spec in place {
                 let (tool, at) = spec.split_once('@').with_context(|| format!("--place {spec}: expected TOOL@W,L"))?;
+                // `landmark=ID`: the building of an earned reward or a signed deal.
+                let tool = match tool.split_once('=') {
+                    Some(("landmark", id)) => {
+                        city.landmark = Some(id.to_string());
+                        "landmark"
+                    }
+                    _ => tool,
+                };
                 let tool = opencity_core::Tool::ALL.into_iter().find(|t| t.id() == tool).with_context(|| format!("--place {spec}: unknown tool {tool}"))?;
                 let n: Vec<u32> = at.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().with_context(|| format!("--place {spec}: bad tile"))?;
                 let (a, b) = match n[..] {
@@ -588,10 +626,16 @@ fn main() -> Result<()> {
             println!("Start citysim and pick an ancient culture in File > New city. The art is CC BY-SA 3.0 (0 A.D., Wildfire Games).");
         }
         Command::RegionServer { dir, listen, name, across, down, map_size, game_rules } => {
-            let state = region_server::open(dir, || {
-                let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs());
-                opencity_core::region::Region::new(name, [*across, *down], *map_size, seed, Some(game_rules.clone()))
-            })?;
+            let data = find_data_dir(cli.data_dir.as_deref()).ok();
+            let state = region_server::open_with(
+                dir,
+                || {
+                    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs());
+                    opencity_core::region::Region::new(name, [*across, *down], *map_size, seed, Some(game_rules.clone()))
+                },
+                // The rules, for the deals between towns.
+                |id| data.as_deref().and_then(|d| opencity_assets::rules::load(d, id).ok()),
+            )?;
             let listener = std::net::TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?;
             println!("region server on http://{} (folder {})", listener.local_addr()?, dir.display());
             region_server::serve(listener, state)?;

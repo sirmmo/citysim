@@ -10,6 +10,12 @@
 //! * `POST /claim` `{"slot": [x, y], "player": "name"}`: claims a free slot
 //!   (or the player's own again) and returns `{"token": …}`.
 //! * `PUT /city` `{"token": …, "summary": {…}}`: the town's latest summary.
+//! * `POST /deal` `{"token": …, "action": …}`: deals with the neighbours
+//!   (see `opencity_core::deals`): `offer` (`to`, `resource`, `amount`,
+//!   `fee`, `months`, `sells`), `accept`, `decline`, `cancel` (`id`),
+//!   `report` (`id`, `delivered`: the seller's month) and `collect` (what
+//!   the town is owed for deals the other side cancelled). An offer to a
+//!   town nobody plays is answered at once, from its summary.
 //!
 //! Every answer allows any origin and `OPTIONS` is answered for free, so
 //! the browser build (a page on another host) can play too.
@@ -29,6 +35,8 @@ pub struct State {
     region: Region,
     /// Token -> slot.
     tokens: BTreeMap<String, [u32; 2]>,
+    /// The region's rules, for deals between towns (none: no deals).
+    rules: Option<Arc<opencity_core::rules::Ruleset>>,
 }
 
 impl State {
@@ -39,15 +47,27 @@ impl State {
     }
 }
 
-/// Opens (or creates) the region in `dir`.
+/// Opens (or creates) the region in `dir`, without rules (no deals).
+#[cfg(test)]
 pub fn open(dir: &Path, create: impl FnOnce() -> Region) -> Result<Arc<Mutex<State>>> {
+    open_with(dir, create, |_| None)
+}
+
+/// Opens (or creates) the region in `dir`, with its rules loaded by `rules`
+/// (from its rules id) for the deals between towns.
+pub fn open_with(
+    dir: &Path,
+    create: impl FnOnce() -> Region,
+    rules: impl FnOnce(&str) -> Option<Arc<opencity_core::rules::Ruleset>>,
+) -> Result<Arc<Mutex<State>>> {
     std::fs::create_dir_all(dir)?;
     let region = match std::fs::read_to_string(dir.join("region.json")) {
         Ok(text) => Region::from_json(&text).context("parsing region.json")?,
         Err(_) => create(),
     };
     let tokens = std::fs::read_to_string(dir.join("tokens.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let state = State { dir: dir.to_owned(), region, tokens };
+    let rules = region.rules.as_deref().and_then(rules);
+    let state = State { dir: dir.to_owned(), region, tokens, rules };
     state.save()?;
     Ok(Arc::new(Mutex::new(state)))
 }
@@ -157,6 +177,48 @@ fn handle(stream: TcpStream, state: &Mutex<State>) -> Result<()> {
             st.save()?;
             respond(&stream, 200, &json!({ "ok": true }))
         }
+        ("POST", "/deal") => {
+            let Some(slot) = body.get("token").and_then(Value::as_str).and_then(|t| st.tokens.get(t).copied()) else {
+                return respond(&stream, 403, &json!({ "error": "unknown token: claim a slot first" }));
+            };
+            let Some(rules) = st.rules.clone() else {
+                return respond(&stream, 400, &json!({ "error": "this region has no rules with deals" }));
+            };
+            let id = || body.get("id").and_then(Value::as_u64).map(|i| i as u32).ok_or("needs the deal's id".to_string());
+            let num = |k: &str| body.get(k).and_then(Value::as_f64);
+            let done: Result<Value, String> = match body.get("action").and_then(Value::as_str).unwrap_or("") {
+                "offer" => (|| {
+                    let to = body.get("to").and_then(|s| serde_json::from_value::<[u32; 2]>(s.clone()).ok()).ok_or("needs to [x, y]")?;
+                    let resource = body.get("resource").and_then(Value::as_str).ok_or("needs a resource")?;
+                    let sells = body.get("sells").and_then(Value::as_bool).unwrap_or(true);
+                    let (amount, fee, months) = (num("amount").unwrap_or(0.0) as f32, num("fee").unwrap_or(0.0) as i64, num("months").unwrap_or(0.0) as u32);
+                    let id = st.region.offer(&rules, slot, to, resource, amount, fee, months, sells)?;
+                    // A town nobody plays answers at once.
+                    let answer = st.region.consider(&rules, id, num("ticks_a_month").unwrap_or(100.0) as f32);
+                    Ok(json!({ "id": id, "answer": format!("{answer:?}") }))
+                })(),
+                "accept" => id().and_then(|i| st.region.accept(i, slot)).map(|_| json!({ "ok": true })),
+                "decline" => id().and_then(|i| st.region.decline(i, slot)).map(|_| json!({ "ok": true })),
+                "cancel" => id().and_then(|i| st.region.cancel(&rules, i, slot)).map(|fee| json!({ "fee": fee })),
+                "report" => id()
+                    .and_then(|i| {
+                        if st.region.contracts.iter().any(|c| c.id == i && c.seller != slot) {
+                            return Err("only the seller reports a month".into());
+                        }
+                        st.region.report(&rules, i, num("delivered").unwrap_or(1.0) as f32)
+                    })
+                    .map(|_| json!({ "ok": true })),
+                "collect" => Ok(json!({ "collected": st.region.collect(slot) })),
+                other => Err(format!("unknown action {other:?}")),
+            };
+            match done {
+                Ok(v) => {
+                    st.save()?;
+                    respond(&stream, 200, &v)
+                }
+                Err(e) => respond(&stream, 400, &json!({ "error": e })),
+            }
+        }
         _ => respond(&stream, 404, &json!({ "error": "unknown route" })),
     }
 }
@@ -217,6 +279,44 @@ mod tests {
         assert!(preflight.starts_with("HTTP/1.1 204") && preflight.contains("Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS"), "{preflight}");
         assert!(raw(&addr, "GET", "/region", &Value::Null).contains("Access-Control-Allow-Origin: *"));
         assert!(dir.join("region.json").is_file() && dir.join("tokens.json").is_file());
+        // Without rules there are no deals.
+        assert_eq!(call(&addr, "POST", "/deal", &json!({ "token": token, "action": "collect" })).0, 400);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn players_make_deals_through_the_server() {
+        let dir = std::env::temp_dir().join(format!("citysim-deals-{}", rand_u64()));
+        let data = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let state = open_with(&dir, || Region::new("Net", [2, 1], 32, 3, Some("glassbox".into())), |id| opencity_assets::rules::load(&data, id).ok()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || serve(listener, state));
+        let token = |slot: [u32; 2], who: &str| call(&addr, "POST", "/claim", &json!({ "slot": slot, "player": who })).1["token"].as_str().unwrap().to_string();
+        let (ada, bob) = (token([0, 0], "ada"), token([1, 0], "bob"));
+        // Ada offers Bob water; Bob plays his town, so it waits for him.
+        let (code, r) = call(
+            &addr,
+            "POST",
+            "/deal",
+            &json!({ "token": ada, "action": "offer", "to": [1, 0], "resource": "water", "amount": 10, "fee": 120, "months": 6, "sells": true }),
+        );
+        assert_eq!(code, 200, "{r}");
+        assert_eq!(r["answer"], "Waiting");
+        let id = r["id"].as_u64().unwrap();
+        assert_eq!(call(&addr, "POST", "/deal", &json!({ "token": ada, "action": "accept", "id": id })).0, 400, "not Ada's to accept");
+        assert_eq!(call(&addr, "POST", "/deal", &json!({ "token": bob, "action": "accept", "id": id })).0, 200);
+        // Ada (the seller) reports a short month; Bob cancels and Ada collects.
+        assert_eq!(call(&addr, "POST", "/deal", &json!({ "token": bob, "action": "report", "id": id, "delivered": 0.2 })).0, 400);
+        assert_eq!(call(&addr, "POST", "/deal", &json!({ "token": ada, "action": "report", "id": id, "delivered": 0.5 })).0, 200);
+        let (_, r) = call(&addr, "POST", "/deal", &json!({ "token": bob, "action": "cancel", "id": id }));
+        assert_eq!(r["fee"], 240);
+        let (_, r) = call(&addr, "POST", "/deal", &json!({ "token": ada, "action": "collect" }));
+        assert_eq!(r["collected"][0][1], 240);
+        let (_, region) = call(&addr, "GET", "/region", &Value::Null);
+        let region: Region = serde_json::from_value(region).unwrap();
+        assert_eq!(region.contracts[0].short, 1);
+        assert!(matches!(&region.contracts[0].stage, opencity_core::deals::Stage::Ended { why } if why.contains("cancelled")));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -396,6 +396,84 @@ impl Server {
                     "events": rules.events.iter().map(|e| json!({ "id": e.id, "name": e.name, "external": e.external, "choices": e.choices.len() })).collect::<Vec<_>>(),
                 }))
             }
+            "mechanics" => {
+                let city = self.city()?;
+                let gb = city.glassbox.as_mut().context("mechanics need GlassBox rules")?;
+                if let Some(m) = a.get("set").and_then(Value::as_str) {
+                    gb.set_mechanics(opencity_core::society::Mechanics::parse(m).map_err(|e| anyhow!(e))?);
+                }
+                let rules = gb.rules().cloned().context("no rules")?;
+                let on = gb.on(&rules);
+                let supports = rules.supports();
+                Ok(json!({
+                    "mechanics": opencity_core::society::Mechanics::NAMES.iter().map(|n| json!({
+                        "id": n, "name": opencity_core::society::Mechanics::label(n), "on": on.get(n), "rules_describe_it": supports.get(n),
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            "rewards" => {
+                let city = self.city()?;
+                let mut said = Vec::new();
+                if let Some(id) = a.get("build").and_then(Value::as_str) {
+                    let at = point(a, "at")?;
+                    let done = city.build_landmark(id, at).map_err(|e| anyhow!("{id}: {e:?}"))?;
+                    said.push(format!("built {id} at {at:?} for ${}", done.cost));
+                }
+                if let Some(id) = a.get("end_deal").and_then(Value::as_str) {
+                    said.push(city.end_deal(id).map_err(|e| anyhow!(e))?);
+                }
+                Ok(json!({
+                    "said": said,
+                    "on": city.rewards_on(),
+                    "rewards": city.rewards().into_iter().map(|p| json!({
+                        "id": p.id, "name": p.name, "description": p.description, "earned": p.earned, "built": p.built, "limit": p.limit,
+                        "share_of_the_way": p.share,
+                        "conditions": p.conditions.iter().map(|(what, have, need, met)| json!({ "what": what, "have": have, "need": need, "met": met })).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                    "business_deals": city.business_deals().into_iter().map(|d| json!({
+                        "id": d.id, "name": d.name, "downside": d.downside, "a_month": d.monthly, "penalty_to_end": d.penalty,
+                        "months": d.months, "placed_at": d.at, "months_left_to_place": d.place_left, "paid_so_far": d.paid,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            "upkeep" => {
+                let city = self.city()?;
+                let mut said = Vec::new();
+                if let Some(at) = a.get("historic").map(|_| point(a, "historic")).transpose()? {
+                    let on = a.get("on").and_then(Value::as_bool).unwrap_or(true);
+                    let cost = city.set_historic(at.0, at.1, on).map_err(|e| anyhow!(e))?;
+                    said.push(format!("{} historic at {at:?} (${cost})", if on { "marked" } else { "no longer" }));
+                }
+                if let Some(at) = a.get("refurbish").map(|_| point(a, "refurbish")).transpose()? {
+                    let cost = city.refurbish(at.0, at.1).map_err(|e| anyhow!(e))?;
+                    said.push(format!("refurbished the building at {at:?} for ${cost}"));
+                }
+                if a.get("renew_mains").and_then(Value::as_bool).unwrap_or(false) {
+                    let cost = city.renew_mains().map_err(|e| anyhow!(e))?;
+                    said.push(format!("renewed the mains for ${cost}"));
+                }
+                let w = city.width();
+                let gb = city.glassbox.as_ref().context("these need GlassBox rules")?;
+                let rules = gb.rules().cloned().context("no rules")?;
+                let worn: Vec<Value> = city
+                    .layer
+                    .structures()
+                    .filter_map(|((x, y), st)| {
+                        let u = st.unit? as usize;
+                        let c = gb.units.get(&(y * w + x))?.condition?;
+                        Some(json!({ "at": [x, y], "unit": rules.units[u].id, "condition": c, "refurbish_costs": city.refurbish_cost(x, y).map(|r| r.0) }))
+                    })
+                    .collect();
+                let historic: Vec<Value> = gb.units.iter().filter(|(_, u)| u.historic).map(|(k, _)| json!([k % w, k / w])).collect();
+                Ok(json!({
+                    "said": said,
+                    "jails": { "held": gb.civic.held, "cells": gb.civic.cells, "caught_a_tick": gb.civic.caught, "police_strength": gb.civic.police },
+                    "fire_risk": gb.civic.fire,
+                    "worn_utilities": worn,
+                    "mains": city.mains_cost().map(|(cost, c)| json!({ "condition": c, "renew_costs": cost })),
+                    "historic": historic,
+                }))
+            }
             "news" => {
                 let city = self.city()?;
                 Ok(json!({
@@ -667,7 +745,7 @@ fn tools() -> Value {
             "rules": { "type": "string", "description": "GlassBox rules id: \"glassbox\" (modern) or \"pre-industrial\"; omit for classic OpenCity rules" },
             "flat": { "type": "boolean", "description": "A flat, empty map with no water or trees (relief, water, shape and trees are ignored)" },
             "demo": { "type": "boolean", "description": "Lay out the demo town (roads, zones, power, services)" },
-            "mechanics": { "type": "string", "default": "all", "description": "GlassBox mechanics to play with: all, none, or a list of classes, caps, commute, cohorts" },
+            "mechanics": { "type": "string", "default": "all", "description": "GlassBox mechanics to play with: all, none, or a list of classes, caps, commute, cohorts, branches, deals, rewards, jails, fire, ageing, preservation" },
             "scenario": { "type": "string", "description": "Start a scenario instead (first-town, rail-baron, bologna-1600…): its map, rules and goals" }
         }), &[]),
         tool("load_city", "Open a saved city (.ocsave.json).", json!({ "path": path }), &["path"]),
@@ -711,6 +789,15 @@ fn tools() -> Value {
             "choose": { "type": "integer", "description": "Which choice of the open question to take, from 0" },
             "trigger": { "type": "string", "description": "Id of the event to make happen now" },
             "on": { "type": "boolean", "description": "Whether events come up by themselves" },
+        }), &[]),
+        tool("mechanics", "The mechanics the city plays with (GlassBox): wealth classes, demand caps, commutes, the people's age, schooling and health, kinds of industry and business, deals with the neighbours, rewards and business deals, jails, fire risk, ageing utilities, historic preservation. Each can be on or off; `set` (all, none, or a list of ids) switches them.", json!({
+            "set": { "type": "string" }
+        }), &[]),
+        tool("rewards", "Rewards and business deals (GlassBox, mechanic `rewards`): reward buildings the city earns by how it does (people, approval, years, funds, schooling, buildings standing), with how far it is towards each, and the business deals it signed through events (money a month for a building nobody wants next door). `build` (a reward or deal id) with `at` ([w, l]) places the building of an earned reward or a signed deal; `end_deal` (a deal id) ends a deal early, paying its penalty and pulling its building down. Deals are offered by events: see `events`.", json!({
+            "build": { "type": "string" }, "at": point.clone(), "end_deal": { "type": "string" }
+        }), &[]),
+        tool("upkeep", "Jails, fire risk, worn utilities and historic buildings (GlassBox, mechanics jails, fire, ageing, preservation): criminals held against the cells and how much of their strength the police keep, the city's mean fire risk, the condition of each worn utility and of the water mains, and the historic buildings. `historic` ([w, l], with `on` true or false) marks a home, shop or works historic: never redeveloped, a landmark for the land around, at a cost per tile; `refurbish` ([w, l]) makes a worn utility as good as new for a price; `renew_mains: true` renews the water mains.", json!({
+            "historic": point.clone(), "on": { "type": "boolean" }, "refurbish": point.clone(), "renew_mains": { "type": "boolean" }
         }), &[]),
         tool("news", "What needs the mayor now (`advice`: shortages, joblessness, the homeless, complaints, debt, a coming vote; some with the tile where it is worst), what residents complain about where they live (`complaints`: share of residents and the approval points each costs), and the city's news so far, oldest first.", json!({}), &[]),
         tool("mayor", "The mayor's approval rating (0..1): the points out of 100 that make it (needs met, debt, people leaving, disasters, the family), where it is heading, and the vote. Under `voted_out_below` for 12 months in a row, a city of `voters_needed` people or more votes the mayor out: time then stands still and tools are refused until `stay` is `again` (a new term from 50%) or `for_life` (no more votes). `elections` switches the votes on or off. `terms` switches terms of office on or off (opt-in): an election every four years, won with half the vote, which is approval in percent plus 6 for each promise kept and less 10 for each broken; `promise` makes the campaign promise at that index of `promise_offers` (first year of a term, two at most).", json!({
@@ -773,5 +860,40 @@ mod tests {
         assert!(!err && r["simulated_days"] == 5, "{r}");
         assert_eq!(r["summary"]["taxes"]["property"], 12.0);
         assert_eq!(call(&mut s, 3, "nope", json!({}))["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn mechanics_rewards_and_upkeep_over_mcp() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut s = Server { data_dir: Some(data), city: None };
+        let (err, _) = tool_call(
+            &mut s,
+            "new_city",
+            json!({ "width": 32, "length": 32, "flat": true, "rules": "glassbox", "mechanics": "rewards,jails,ageing,preservation" }),
+        );
+        assert!(!err);
+        let (err, m) = tool_call(&mut s, "mechanics", json!({}));
+        assert!(!err);
+        let on: Vec<&str> = m["mechanics"].as_array().unwrap().iter().filter(|x| x["on"] == true).map(|x| x["id"].as_str().unwrap()).collect();
+        assert_eq!(on, ["rewards", "jails", "ageing", "preservation"]);
+        tool_call(&mut s, "apply_tool", json!({ "tool": "coal_plant", "from": [2, 2] }));
+        // Rewards: how far the city is; a business deal signed through an event.
+        let (err, r) = tool_call(&mut s, "rewards", json!({}));
+        assert!(!err && r["rewards"].as_array().unwrap().iter().any(|x| x["id"] == "statue" && x["earned"] == false), "{r}");
+        tool_call(&mut s, "events", json!({ "trigger": "casino_offer" }));
+        tool_call(&mut s, "events", json!({ "choose": 0 }));
+        let (err, r) = tool_call(&mut s, "rewards", json!({ "build": "casino", "at": [20, 20] }));
+        assert!(!err, "{r}");
+        assert_eq!(r["business_deals"][0]["placed_at"], json!([20, 20]));
+        // Wear, and refurbishing.
+        tool_call(&mut s, "simulate", json!({ "months": 6 }));
+        let (err, r) = tool_call(&mut s, "upkeep", json!({}));
+        assert!(!err && r["worn_utilities"][0]["condition"].as_f64().unwrap() < 1.0, "{r}");
+        let (err, r) = tool_call(&mut s, "upkeep", json!({ "refurbish": [2, 2] }));
+        assert!(!err && r["said"][0].as_str().unwrap().contains("refurbished"), "{r}");
+        let (err, _) = tool_call(&mut s, "mechanics", json!({ "set": "none" }));
+        assert!(!err);
+        let (err, _) = tool_call(&mut s, "upkeep", json!({ "renew_mains": true }));
+        assert!(err, "no mains to renew without the mechanic");
     }
 }
