@@ -1010,6 +1010,9 @@ impl Game {
         self.camera = OrbitCamera::new(city.width(), city.length());
         self.city = city;
         self.city.tides = self.day_night;
+        if let Some(gb) = self.city.glassbox.as_mut() {
+            gb.refresh_society(&self.city.layer, &self.city.terrain);
+        }
         self.drag_start = None;
         self.query = None;
         self.crossings = self.city.crossings();
@@ -1849,10 +1852,13 @@ impl Game {
         phase(2, t);
         if let (Some(li), Some(gb), Some(rules)) = (self.overlay, &self.city.glassbox, self.city.rules()) {
             // A map layer of the rules, or one of the society maps after them.
-            if let Some((c, min, max, values)) = gb.overlay(rules, li) {
+            if let Some(opencity_core::society::Overlay { colour: c, min, max, values, zoned }) = gb.overlay(rules, li) {
                 let w = self.city.width();
                 for l in 0..self.city.length() {
                     for x in 0..w {
+                        if zoned && !self.city.layer.structure_at(x, l).is_some_and(|s| s.code.is_zone()) {
+                            continue;
+                        }
                         let v = (values.get((l * w + x) as usize).copied().unwrap_or(0.0) - min) / (max - min);
                         if v > 0.03 {
                             self.renderer.draw_data_overlay(&self.city.terrain, x, l, Color::new(c[0], c[1], c[2], (v * 0.75).min(0.75)));
@@ -2049,12 +2055,15 @@ async fn main() -> Result<()> {
     if let (Some(gb), Some(m)) = (game.city.glassbox.as_mut(), s.args.mechanics) {
         gb.set_mechanics(m);
     }
+    // The society maps and figures are worked out every few ticks: have
+    // them at once for a city just opened.
+    if let Some(gb) = game.city.glassbox.as_mut() {
+        gb.refresh_society(&game.city.layer, &game.city.terrain);
+    }
     if let (Some(name), Some(rules)) = (&s.args.overlay, game.city.rules().cloned()) {
         // A layer, or a society map (`desire.high`, `people.commute`…).
         game.overlay = rules.layer(name).or_else(|| {
             let gb = game.city.glassbox.as_mut()?;
-            // Work the society maps out now, for a screenshot of them.
-            gb.refresh_society(&game.city.layer, &game.city.terrain);
             gb.society_maps(&rules).iter().position(|m| m.id == *name).map(|k| rules.layers.len() + k)
         });
     }

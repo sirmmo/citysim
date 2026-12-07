@@ -2660,7 +2660,7 @@ impl GlassBox {
         self.metrics = metrics;
         self.churn = [0; 4];
         let t1 = crate::society::profile::start();
-        self.society_end(&rules, layer, terrain, &units, tw, rng);
+        self.society_end(&rules, layer, terrain, &units, tw);
         crate::society::profile::add("society end", t1);
         let t2 = crate::society::profile::start();
         self.grow(&rules, layer, terrain, footprints, rng);

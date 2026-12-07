@@ -566,9 +566,22 @@ pub struct SocietyMap {
     pub id: String,
     pub name: String,
     pub colour: [f32; 3],
+    /// Drawn on zoned land only (where people live and work).
+    pub zoned: bool,
     /// The values shown with no colour and at full colour.
     pub min: f32,
     pub max: f32,
+}
+
+/// What View > Data layer draws: a layer of the rules or a society map.
+pub struct Overlay<'a> {
+    pub colour: [f32; 3],
+    /// The values shown with no colour and at full colour.
+    pub min: f32,
+    pub max: f32,
+    pub values: &'a [f32],
+    /// Drawn on zoned land only.
+    pub zoned: bool,
 }
 
 /// Ticks between two workings-out of the society maps.
@@ -798,34 +811,49 @@ impl GlassBox {
         let mut v = Vec::new();
         if on.classes {
             for c in &rules.classes {
-                v.push(SocietyMap { id: format!("desire.{}", c.id), name: format!("Desirability: {}", c.name), colour: c.colour, min: 0.25, max: 1.0 });
+                v.push(SocietyMap {
+                    id: format!("desire.{}", c.id),
+                    name: format!("Desirability: {}", c.name),
+                    colour: c.colour,
+                    zoned: true,
+                    min: 0.25,
+                    max: 1.0,
+                });
             }
         }
         if on.commute {
             let max = rules.commute.as_ref().map_or(60.0, |c| c.max);
-            v.push(SocietyMap { id: "people.commute".into(), name: "Commute time".into(), colour: [0.95, 0.45, 0.2], min: 0.0, max });
+            v.push(SocietyMap { id: "people.commute".into(), name: "Commute time".into(), colour: [0.95, 0.45, 0.2], zoned: true, min: 0.0, max });
         }
         if on.cohorts {
-            v.push(SocietyMap { id: "people.schooling".into(), name: "Schooling".into(), colour: [0.35, 0.55, 1.0], min: 0.0, max: 100.0 });
-            v.push(SocietyMap { id: "people.health".into(), name: "Health of the people".into(), colour: [0.3, 0.9, 0.55], min: 0.0, max: 100.0 });
+            v.push(SocietyMap { id: "people.schooling".into(), name: "Schooling".into(), colour: [0.35, 0.55, 1.0], zoned: true, min: 0.0, max: 100.0 });
+            v.push(SocietyMap { id: "people.health".into(), name: "Health of the people".into(), colour: [0.3, 0.9, 0.55], zoned: true, min: 0.0, max: 100.0 });
         }
         v
     }
 
     /// What View > Data layer draws for an overlay index: a map layer of
     /// the rules, or (after them) a society map: (colour, the values shown
-    /// with no colour and at full colour, values).
-    pub fn overlay(&self, rules: &Ruleset, idx: usize) -> Option<([f32; 3], f32, f32, &[f32])> {
+    /// with no colour and at full colour, values, zoned land only).
+    pub fn overlay(&self, rules: &Ruleset, idx: usize) -> Option<Overlay<'_>> {
         if let Some(def) = rules.layers.get(idx) {
-            return Some((def.colour, 0.0, def.max.max(1e-3), self.layers.get(idx)?.as_slice()));
+            return Some(Overlay { colour: def.colour, min: 0.0, max: def.max.max(1e-3), values: self.layers.get(idx)?.as_slice(), zoned: false });
         }
         let m = self.society_maps(rules).into_iter().nth(idx - rules.layers.len())?;
-        Some((m.colour, m.min, m.max.max(m.min + 1e-3), self.society.maps.get(&m.id)?.as_slice()))
+        Some(Overlay { colour: m.colour, min: m.min, max: m.max.max(m.min + 1e-3), values: self.society.maps.get(&m.id)?.as_slice(), zoned: m.zoned })
     }
 
     /// Works the society maps out now (they are otherwise every few ticks).
     pub fn refresh_society(&mut self, layer: &BuildingLayer, terrain: &Terrain) {
         if let Some(rules) = self.rules().cloned() {
+            if let Some(c) = rules.cohorts.as_ref().filter(|_| self.on(&rules).cohorts) {
+                let units: Vec<((u32, u32), usize, Rect)> = layer
+                    .structures()
+                    .filter_map(|(p, s)| Some((p, s.unit? as usize, Rect::sized(p.0, p.1, 1, 1))))
+                    .filter(|u| u.1 < rules.units.len())
+                    .collect();
+                self.age_people(&rules, c, &units, layer.width(), false);
+            }
             if !self.on(&rules).is_off() {
                 self.work_out_maps(&rules, layer, terrain);
             }
@@ -996,15 +1024,7 @@ impl GlassBox {
     /// Ends a tick's share of the society mechanics: commute times, demand
     /// by class and the caps, then (now and then) the maps, buildings
     /// changing class and the people growing up and old.
-    pub(crate) fn society_end(
-        &mut self,
-        rules: &Ruleset,
-        layer: &BuildingLayer,
-        terrain: &Terrain,
-        units: &[((u32, u32), usize, Rect)],
-        tw: Tickwise,
-        rng: &mut impl Rng,
-    ) {
+    pub(crate) fn society_end(&mut self, rules: &Ruleset, layer: &BuildingLayer, terrain: &Terrain, units: &[((u32, u32), usize, Rect)], tw: Tickwise) {
         let on = tw.on;
         if on.is_off() {
             return;
@@ -1035,8 +1055,9 @@ impl GlassBox {
             }
             let all: f32 = tw.modes.iter().sum();
             if all > 0.0 {
+                let fresh = s.modes.iter().sum::<f32>() <= 0.0;
                 for (m, v) in s.modes.iter_mut().zip(tw.modes) {
-                    *m = *m * 0.95 + v / all * 0.05;
+                    *m = if fresh { v / all } else { *m * 0.95 + v / all * 0.05 };
                 }
             }
         }
@@ -1058,7 +1079,7 @@ impl GlassBox {
         if let Some(c) = rules.cohorts.as_ref().filter(|_| on.cohorts) {
             if self.tick % c.every.max(1) as u64 == 0 {
                 let t = profile::start();
-                self.age_people(rules, c, units, width, rng);
+                self.age_people(rules, c, units, width, true);
                 profile::add("cohorts", t);
             }
         }
@@ -1477,10 +1498,11 @@ impl GlassBox {
 
     /// The people grow up, grow old, are born and die; schools teach them
     /// within their places, care keeps them well.
-    fn age_people(&mut self, rules: &Ruleset, c: &CohortDef, units: &[((u32, u32), usize, Rect)], width: u32, _rng: &mut impl Rng) {
+    fn age_people(&mut self, rules: &Ruleset, c: &CohortDef, units: &[((u32, u32), usize, Rect)], width: u32, advance: bool) {
         let pop = rules.population.as_deref().and_then(|p| rules.resource(p));
         let Some(pop) = pop else { return };
-        let dt = c.every as f32 / self.ticks_a_year.unwrap_or(c.year as f32).max(1.0);
+        // Not advancing (a refresh): the figures, with no time passing.
+        let dt = if advance { c.every as f32 / self.ticks_a_year.unwrap_or(c.year as f32).max(1.0) } else { 0.0 };
         let (school, care) = (rules.layer(&c.schooling), rules.layer(&c.care));
         let full = |li: Option<usize>| li.map_or(10.0, |l| rules.layers[l].max.max(1e-3));
         let air: Vec<(usize, f32, f32)> = c.air.iter().filter_map(|(l, h)| rules.layer(l).map(|li| (li, *h, rules.layers[li].max.max(1e-3)))).collect();
