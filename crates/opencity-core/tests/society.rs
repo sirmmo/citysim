@@ -502,3 +502,29 @@ fn balance_report() {
         }
     }
 }
+
+#[test]
+fn colleges_and_a_university_school_the_grown_ups() {
+    // The shipped cohorts: grown-ups who have colleges around (a high
+    // school and a university: places for most of them) get their
+    // schooling well past what people bring when they move in; without,
+    // only the schooled children growing up raise it, slowly.
+    use opencity_core::society::{grow_older, newcomers, Place};
+    let r = rules_named("glassbox");
+    let c = r.cohorts.clone().unwrap();
+    let run = |college: f32, years: u32| {
+        let mut f = newcomers(&c);
+        for _ in 0..years * 4 {
+            // A schooled city draws schooled people (`follow`).
+            let arriving = c.newcomers.max(c.newcomers + c.follow * (f.schooling[1] - c.newcomers));
+            f = grow_older(f, &c, 0.25, Place { schooling: 0.9, college, care: 0.8, dirt: 0.0, newcomers: arriving });
+        }
+        f.schooling[1]
+    };
+    let (none, high_school, university) = (run(0.15, 8), run(0.35, 8), run(0.85, 8));
+    println!("adults' schooling after 8 years: no college {none:.0}, a high school {high_school:.0}, a university {university:.0}");
+    assert!(none < 45.0, "schooled children grow up, slowly: {none}");
+    assert!(university > 55.0, "a university: {university}");
+    assert!(run(0.85, 3) > 40.0, "within three years the high-tech threshold is in reach");
+    assert!(none < high_school && high_school < university);
+}

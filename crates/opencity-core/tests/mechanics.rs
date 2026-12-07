@@ -602,6 +602,41 @@ fn utilities_wear_and_are_refurbished() {
 }
 
 #[test]
+fn worn_utilities_are_announced_with_a_button() {
+    let on = Mechanics { ageing: true, ..NONE };
+    let mut c = town(rules_named("glassbox"), on, 15);
+    days(&mut c, 5);
+    // As new: nothing to say.
+    assert!(c.advice().iter().all(|a| a.action.is_none()));
+    assert!(c.worn_utilities(0.75).is_empty());
+    // Just above the first warning, the coal plant wears past it: the news
+    // says so, with what refurbishing costs.
+    let w = c.width();
+    let key = 2 * w + 2;
+    c.glassbox.as_mut().unwrap().units.get_mut(&key).unwrap().condition = Some(0.7502);
+    days(&mut c, 10);
+    let said: Vec<&str> = c.news.iter().map(|n| n.text.as_str()).filter(|t| t.contains("worn to 75%")).collect();
+    println!("{said:?}");
+    assert_eq!(said.len(), 1, "one warning, once");
+    assert!(said[0].contains("coal") && said[0].contains("Refurbish it for $"), "{}", said[0]);
+    // The advice lists it with a button that refurbishes it.
+    let advice = c.advice();
+    let a = advice.iter().find(|a| matches!(a.action, Some(opencity_core::mayor::AdviceAction::Refurbish { .. }))).expect("advice to refurbish");
+    println!("{}", a.text);
+    assert_eq!(a.at, Some((2, 2)));
+    let Some(opencity_core::mayor::AdviceAction::Refurbish { at, cost }) = a.action else { unreachable!() };
+    assert_eq!(c.refurbish(at.0, at.1).unwrap(), cost);
+    assert!(c.advice().iter().all(|a| a.action.is_none()), "refurbished, nothing left to do");
+    // Worn mains: advice to renew them.
+    c.glassbox.as_mut().unwrap().civic.mains = Some(0.6);
+    assert!(c.advice().iter().any(|a| matches!(a.action, Some(opencity_core::mayor::AdviceAction::RenewMains { .. })) && a.text.contains("mains")));
+    // Without the mechanic, nothing wears and nothing is said.
+    let mut off = town(rules_named("glassbox"), NONE, 15);
+    days(&mut off, 5);
+    assert!(off.worn_utilities(1.1).is_empty() && off.advice().iter().all(|a| a.action.is_none()));
+}
+
+#[test]
 fn historic_buildings_are_never_redeveloped() {
     let on = Mechanics { preservation: true, ..NONE };
     let mut c = town(rules_named("glassbox"), on, 16);
@@ -701,8 +736,319 @@ fn planned_town(mechanics: Mechanics, rows: u32) -> City {
     c
 }
 
+/// The bigger services of the city town, by band and block.
+fn city_service(k: u32, b: u32) -> Option<Tool> {
+    Some(match (k, b) {
+        (2, 0) => Tool::CityHall,
+        (2, 5) | (11, 2) => Tool::Museum,
+        (6, 2) | (15, 3) => Tool::HighSchool,
+        (3 | 8 | 12 | 17, 1 | 4) => Tool::Hospital,
+        (4 | 13, 0 | 2 | 4) | (7 | 16, 1 | 3 | 5) => Tool::School,
+        _ => return None,
+    })
+}
+
+/// The tech park of a city town (or a district): blocks among the homes
+/// and schools, left empty when the town is laid out.
+fn tech_blocks(bands: usize, blocks: u32) -> Vec<(u32, u32)> {
+    if bands > 16 {
+        vec![(15, blocks - 2), (15, blocks - 1), (16, blocks - 2), (16, blocks - 1)]
+    } else {
+        vec![(7, blocks - 1)]
+    }
+}
+
+/// The player zones the tech park, once the people are schooled: works on
+/// clean land, where high-tech can settle.
+fn zone_tech_park(c: &mut City) {
+    let blocks = (c.width() - 6) / 11;
+    let bands = ((c.length() - 14) / 4) as usize;
+    for (k, b) in tech_blocks(bands, blocks) {
+        let (w0, l) = (2 + 11 * b, 9 + 4 * k);
+        let end = match city_service(k, b) {
+            Some(Tool::Hospital) => w0 + 4,
+            Some(Tool::CityHall | Tool::HighSchool) => w0 + 6,
+            Some(_) => w0 + 7,
+            None => w0 + 8,
+        };
+        c.zone_density = 0;
+        c.apply_tool(Tool::ZoneIndustrial, (w0 + 1, l), (end, l + 2)).unwrap();
+    }
+}
+
+/// What each band of a city town is: zone and density.
+const CITY_BANDS: [(Tool, u8); 18] = [
+    (Tool::ZoneIndustrial, 0),
+    (Tool::ZoneIndustrial, 1),
+    (Tool::ZoneCommercial, 1),
+    (Tool::ZoneResidential, 0),
+    (Tool::ZoneResidential, 1),
+    (Tool::ZoneCommercial, 0),
+    (Tool::ZoneResidential, 0),
+    (Tool::ZoneResidential, 1),
+    (Tool::ZoneCommercial, 0),
+    (Tool::ZoneIndustrial, 0),
+    (Tool::ZoneIndustrial, 1),
+    (Tool::ZoneCommercial, 1),
+    (Tool::ZoneResidential, 0),
+    (Tool::ZoneResidential, 1),
+    (Tool::ZoneCommercial, 0),
+    (Tool::ZoneResidential, 0),
+    (Tool::ZoneResidential, 1),
+    (Tool::ZoneResidential, 0),
+];
+
+/// A city laid out as a player would for a few thousand people: the plants
+/// and utilities along the north edge, then two districts, each with its
+/// works (behind a band of shops and offices) within a commute of its
+/// neighbourhoods of homes, which have shops every third band. Avenues
+/// every eleven tiles; at the end of every block a police station, a fire
+/// station or a park, so that the trucks and cars reach every street;
+/// schools every other block, hospitals, two high schools, a city hall, a
+/// museum, bus stops, a nuclear plant by each district's works, and the main
+/// road off the map to the neighbours both ways; land for a tech park
+/// among the homes in the south-east. With `short`, the works
+/// are a quarter of that (the land for the rest left empty): a city short
+/// of jobs and goods.
+fn city_town(mechanics: Mechanics, short: bool, seed: u64) -> City {
+    city_town_sized(mechanics, short, seed, CITY_BANDS.len(), 6)
+}
+
+/// The city town with its first `bands` bands and `blocks` blocks (of six)
+/// from the west: `(9, 3)` is one district, a quarter of the city.
+fn city_town_sized(mechanics: Mechanics, short: bool, seed: u64, bands: usize, blocks: u32) -> City {
+    let width = 6 + 11 * blocks;
+    let top = 8u32;
+    let bottom = top + 4 * bands as u32;
+    let len = bottom + 6;
+    let mut t = Terrain::flat(width, len);
+    t.level_area(0, len - 2, width - 1, len - 1, -1); // the lake
+    let mut c = City::new(t, None, Footprints::builtin(), seed);
+    c.use_rules(Arc::new(rules_named("glassbox")));
+    c.glassbox.as_mut().unwrap().set_mechanics(mechanics);
+    c.research_all();
+    c.fund = 2_000_000;
+    c.affairs.on = false;
+    c.mayor.elections = false;
+    let mut failed = Vec::new();
+    let mut try_tool = |c: &mut City, tool: Tool, a: (u32, u32), b: (u32, u32)| {
+        if c.apply_tool(tool, a, b).is_err() {
+            failed.push(format!("{tool:?}@{a:?}"));
+        }
+    };
+    // The plants and works between two roads along the north edge.
+    try_tool(&mut c, Tool::Road, (0, 0), (width - 1, 0));
+    for w in [7, 25, 38, 47, 62].into_iter().filter(|&w| w < width) {
+        try_tool(&mut c, Tool::Road, (w, 0), (w, top));
+    }
+    for (tool, at) in [
+        (Tool::CoalPlant, (1, 1)),
+        (Tool::CoalPlant, (8, 1)),
+        (Tool::Recycling, (14, 1)),
+        (Tool::Incinerator, (14, 4)),
+        (Tool::Waterworks, (17, 1)),
+        (Tool::Waterworks, (17, 4)),
+        (Tool::WaterTreatment, (21, 1)),
+        (Tool::WaterTreatment, (21, 4)),
+        (Tool::Station, (26, 1)),
+        (Tool::Station, (26, 4)),
+        (Tool::WaterTreatment, (30, 1)),
+        (Tool::CoalPlant, (40, 1)),
+        (Tool::Dump, (64, 1)),
+    ] {
+        if at.0 + 5 < width {
+            try_tool(&mut c, tool, at, at);
+        }
+    }
+    let _ = c.apply_tool(Tool::WaterPipe, (16, 1), (16, top));
+    let _ = c.apply_tool(Tool::WaterPipe, (20, 1), (20, top));
+    let _ = c.apply_tool(Tool::WaterPipe, (29, 1), (29, top));
+    // Streets: one every four rows, the first off the map at both ends;
+    // avenues every eleven tiles; water mains under all of them.
+    try_tool(&mut c, Tool::Road, (0, top), (width - 1, top));
+    let _ = c.apply_tool(Tool::WaterPipe, (1, top), (width - 2, top));
+    for l in (top + 4..=bottom).step_by(4) {
+        // Between the two bands of each district's works, the street
+        // leaves room for its nuclear plant in the west.
+        let from = if l == top + 4 || l == top + 40 { 13 } else { 2 };
+        try_tool(&mut c, Tool::Road, (from, l), (2 + 11 * blocks, l));
+        let _ = c.apply_tool(Tool::WaterPipe, (from, l), (2 + 11 * blocks, l));
+    }
+    for w in (2..=2 + 11 * blocks).step_by(11) {
+        try_tool(&mut c, Tool::Road, (w, top), (w, bottom));
+        let _ = c.apply_tool(Tool::WaterPipe, (w, top), (w, bottom));
+    }
+    let big = city_service;
+    for (k, &(tool, density)) in CITY_BANDS.iter().enumerate().take(bands) {
+        let k = k as u32;
+        let l = top + 1 + k * 4;
+        if k == 0 || k == 9 {
+            // Each district's works have their nuclear plant, within a
+            // commute of the homes.
+            try_tool(&mut c, Tool::NuclearPlant, (3, l), (3, l));
+        }
+        if short && tool == Tool::ZoneIndustrial && k != 0 {
+            continue; // land left for the works the city is short of
+        }
+        let works = tool == Tool::ZoneIndustrial;
+        for b in 0..blocks {
+            let w0 = 2 + 11 * b;
+            if works && b == 0 {
+                continue;
+            }
+            let w1 = w0 + 1;
+            // A big service takes the east of the block, from its size.
+            let mut zone_end = w0 + 8;
+            if let Some(s) = big(k, b).filter(|_| !works) {
+                let wide = match s {
+                    Tool::Hospital => 6,
+                    Tool::CityHall | Tool::HighSchool => 4,
+                    _ => 3,
+                };
+                zone_end = w0 + 10 - wide;
+                try_tool(&mut c, s, (zone_end + 1, l), (zone_end + 1, l));
+            } else {
+                // A small one at the east end: police, fire or a park.
+                let s = match (k + b) % 3 {
+                    0 => Tool::PoliceDept,
+                    1 => Tool::FireDept,
+                    _ if works => Tool::FireDept,
+                    _ => Tool::Park,
+                };
+                let s = if (k, b) == (2, 1) { Tool::MayorsOffice } else { s };
+                try_tool(&mut c, s, (w0 + 9, l), (w0 + 9, l));
+            }
+            let _ = c.apply_tool(Tool::Park, (w0 + 9, l + 2), (w0 + 10, l + 2));
+            // The tech park is left empty for now (see `zone_tech_park`).
+            if tech_blocks(bands, blocks).contains(&(k, b)) {
+                continue;
+            }
+            c.zone_density = density;
+            try_tool(&mut c, tool, (w1, l), (zone_end, l + 2));
+            c.zone_density = 0;
+        }
+        if k % 4 == 1 {
+            for w in [2, 24, 46].into_iter().filter(|&w| w < 11 * blocks) {
+                let _ = c.apply_tool(Tool::BusStop, (w + 1, l), (w + 1, l));
+            }
+        }
+    }
+    // Parks by the lake, with room between them for what the city earns.
+    for w in (3..2 + 11 * blocks).step_by(4) {
+        let _ = c.apply_tool(Tool::Park, (w, bottom + 1), (w, bottom + 1));
+    }
+    if !failed.is_empty() {
+        eprintln!("city town: could not build {}", failed.join(", "));
+    }
+    c
+}
+
+/// One district of the city town, a quarter of it: its works with their
+/// nuclear plant, shops and offices, homes with their services.
+fn district(mechanics: Mechanics, seed: u64) -> City {
+    city_town_sized(mechanics, false, seed, 9, 3)
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a few minutes unoptimised: run with --release")]
+fn a_well_laid_out_district_stays_content_with_every_mechanic() {
+    // The same district with the mechanics off and with those a new city
+    // plays with: the mechanics must not drag a well-run place down.
+    let mut off = district(NONE, 31);
+    let mut on = district(Mechanics::NEW_CITY, 31);
+    days(&mut off, 150);
+    days(&mut on, 150);
+    let gb = on.glassbox.as_ref().unwrap();
+    let s = &gb.society.stats;
+    println!(
+        "off: {} people, approval {:.0}% (now {:.0}%); on: {} people, approval {:.0}% (now {:.0}%), jobless {:.0}%, kinds {:?}, residents by class {:?}, jobs by class {:?}",
+        off.population,
+        off.approval_target() * 100.0,
+        off.mayor.approval * 100.0,
+        on.population,
+        on.approval_target() * 100.0,
+        on.mayor.approval * 100.0,
+        gb.jobless * 100.0,
+        s.branch_buildings,
+        s.residents,
+        s.jobs
+    );
+    assert!(off.population > 800 && on.population > 800, "{} {}", off.population, on.population);
+    assert!(on.population as f32 > off.population as f32 * 0.75);
+    assert!(on.approval_target() > 0.6, "{}", on.approval_target());
+    assert!(on.approval_target() > off.approval_target() - 0.15);
+    let off_jobless = off.glassbox.as_ref().unwrap().jobless;
+    println!("jobless: off {:.0}%, on {:.0}%", off_jobless * 100.0, gb.jobless * 100.0);
+    assert!(gb.jobless < off_jobless + 0.25, "jobs for the classes that live here: {} against {off_jobless}", gb.jobless);
+    // Every kind of works has its goods to the shops: no shortage of goods.
+    let goods = on.rules().unwrap().resource("goods").unwrap();
+    let (got, missing) = (gb.balances.delivered[goods], gb.balances.unmet[goods]);
+    assert!(missing < (got + missing) * 0.15, "goods short: {got} delivered, {missing} missing");
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a few minutes unoptimised: run with --release")]
+fn high_tech_emerges_where_people_are_schooled() {
+    // A district grows with classes, the people and kinds of industry.
+    // Then its grown-ups are as schooled as a university town's (55, what
+    // the 12-year run reaches) and the player zones a tech park among the
+    // homes: high-tech takes a share of the works, on that clean land,
+    // while dirty industry still stands where the air is not.
+    let on = Mechanics { classes: true, cohorts: true, branches: true, ..NONE };
+    let mut c = district(on, 33);
+    days(&mut c, 60);
+    let rules = c.rules().unwrap().clone();
+    let tech = rules.branch("hightech").unwrap();
+    let share = |c: &City| {
+        let s = &c.glassbox.as_ref().unwrap().society.stats;
+        let ind: f32 = rules.branches.iter().enumerate().filter(|(_, d)| d.zone == "industrial").map(|(b, _)| s.branch_jobs[b]).sum();
+        (s.branch_buildings[tech], s.branch_jobs[tech] / ind.max(1.0))
+    };
+    let mut plain = c.clone();
+    for st in c.glassbox.as_mut().unwrap().units.values_mut() {
+        if let Some(f) = st.folk.as_mut() {
+            f.schooling = [70.0, 55.0];
+        }
+    }
+    // The player zones the tech park, in both.
+    zone_tech_park(&mut c);
+    zone_tech_park(&mut plain);
+    days(&mut c, 90);
+    days(&mut plain, 90);
+    let (after, before) = (share(&c), share(&plain));
+    let heavy = rules.branch("heavy").unwrap();
+    let s = &c.glassbox.as_ref().unwrap().society.stats;
+    println!(
+        "high-tech: schooled {after:?}, as it was {before:?}; kinds {:?} (as it was {:?}), turned {}, adults' schooling {:.0}, people {} ({}), approval {:.0}% ({:.0}%)",
+        s.branch_buildings,
+        plain.glassbox.as_ref().unwrap().society.stats.branch_buildings,
+        s.turned,
+        s.schooling[1],
+        c.population,
+        plain.population,
+        c.approval_target() * 100.0,
+        plain.approval_target() * 100.0
+    );
+    assert!(after.0 >= 8 && after.1 > 0.1, "high-tech grows: {after:?}");
+    assert!(after.1 > before.1 * 2.0, "far more than without the schooling: {after:?} {before:?}");
+    assert!(s.branch_buildings[heavy] > 0 || s.branch_buildings[rules.branch("manufacturing").unwrap()] > 0, "a share, not a takeover of everything");
+}
+
+/// Where a town builds what it earns: free tiles by the lake or east.
+fn landmark_spots(c: &City, id: &str) -> Vec<(u32, u32)> {
+    if c.width() != 44 {
+        // By the lake, then down the east edge; the university on the
+        // open land by the utilities.
+        let lake = (0..c.width()).flat_map(|w| [(w, c.length() - 5), (w, c.length() - 4)]);
+        let big = if c.width() > 60 { vec![(53, 1)] } else { Vec::new() };
+        big.into_iter().filter(|_| id == "university").chain(lake).chain((9..c.length()).map(|l| (c.width() - 2, l))).collect()
+    } else {
+        (0..c.length()).flat_map(|l| [(34, l), (36, l), (38, l), (40, l)]).collect()
+    }
+}
+
 /// One line on a town: people, zones, kinds, rewards and deals, jails,
-/// fire, wear, caps.
+/// fire, wear, caps; and a second on what is short.
 fn report(year: u32, c: &City, fires: u32) -> String {
     let gb = c.glassbox.as_ref().unwrap();
     let rules = gb.rules().unwrap().clone();
@@ -717,12 +1063,24 @@ fn report(year: u32, c: &City, fires: u32) -> String {
         c.fund,
         c.mayor.approval * 100.0
     );
+    let why: Vec<String> = c.approval_factors().iter().map(|(n, p)| format!("{} {p:.0}", n.split(' ').take(3).collect::<Vec<_>>().join(" "))).collect();
+    line += &format!(" ({})", why.join(", "));
+    if on.classes {
+        let res: Vec<String> = s.residents.iter().map(|r| format!("{r:.0}")).collect();
+        let jobs: Vec<String> = s.jobs.iter().map(|r| format!("{r:.0}")).collect();
+        line += &format!(" | classes res {} jobs {}", res.join("/"), jobs.join("/"));
+    }
     if on.cohorts {
-        line += &format!(" | school {:.0}", s.schooling[1]);
+        line += &format!(" | school {:.0}/{:.0}", s.schooling[0], s.schooling[1]);
     }
     if on.branches {
         let k: Vec<String> = rules.branches.iter().enumerate().map(|(b, d)| format!("{} {}", d.id, s.branch_buildings.get(b).copied().unwrap_or(0))).collect();
-        line += &format!(" | kinds {} turned {}", k.join(" "), s.turned);
+        let jobs: f32 = s.branch_jobs.iter().sum();
+        let tech = rules.branch("hightech").map_or(0.0, |b| s.branch_jobs.get(b).copied().unwrap_or(0.0));
+        let ind: f32 =
+            rules.branches.iter().enumerate().filter(|(_, d)| d.zone == "industrial").map(|(b, _)| s.branch_jobs.get(b).copied().unwrap_or(0.0)).sum();
+        line += &format!(" | kinds {} turned {} hightech {:.0}% of industrial jobs", k.join(" "), s.turned, tech / ind.max(1.0) * 100.0);
+        let _ = jobs;
     }
     if on.caps {
         let capped: Vec<String> = gb
@@ -758,16 +1116,79 @@ fn report(year: u32, c: &City, fires: u32) -> String {
         let worst = gb.units.values().filter_map(|u| u.condition).fold(1.0f32, f32::min);
         line += &format!(" | wear worst {:.0}% mains {:.0}%", worst * 100.0, gb.civic.mains.unwrap_or(1.0) * 100.0);
     }
+    // What is short: satisfaction by zone, and the flows of the agents.
+    let w = c.width();
+    let mut sat = [(0.0f32, 0u32); 3];
+    for (p, st) in c.layer.structures().filter(|(_, s)| s.code.is_zone() && s.unit.is_some()) {
+        let z = match st.code {
+            StructureCode::Residential => 0,
+            StructureCode::Commercial => 1,
+            _ => 2,
+        };
+        if let Some(u) = gb.units.get(&(p.1 * w + p.0)) {
+            sat[z].0 += u.satisfaction;
+            sat[z].1 += 1;
+        }
+    }
+    let b = &gb.balances;
+    let flow: Vec<String> = ["workers", "shoppers", "goods", "power", "water"]
+        .iter()
+        .filter_map(|id| {
+            rules.resource(id).map(|r| format!("{id} {:.0}/{:.0} unmet {:.0} left {:.0}", b.delivered[r], b.produced[r], b.unmet[r], b.undelivered[r]))
+        })
+        .collect();
+    // The plants and services: how well they are staffed.
+    let mut svc: std::collections::BTreeMap<String, (f32, u32)> = Default::default();
+    for (p, st) in c.layer.structures().filter(|(_, s)| !s.code.is_zone() && s.unit.is_some()) {
+        let u = &rules.units[st.unit.unwrap() as usize];
+        if let Some(x) = gb.units.get(&(p.1 * w + p.0)) {
+            let e = svc.entry(u.id.clone()).or_default();
+            e.0 += x.satisfaction;
+            e.1 += 1;
+        }
+    }
+    let svc: Vec<String> = svc.iter().filter(|(_, v)| v.0 / (v.1 as f32) < 0.9).map(|(k, v)| format!("{k} {:.2}", v.0 / v.1 as f32)).collect();
+    line += &format!("\n      services short [{}] jobless {:.0}%", svc.join(", "), gb.jobless * 100.0);
+    line += &format!(
+        "\n      sat R/C/I {:.2}/{:.2}/{:.2} | {} | homeless {:.0}",
+        sat[0].0 / sat[0].1.max(1) as f32,
+        sat[1].0 / sat[1].1.max(1) as f32,
+        sat[2].0 / sat[2].1.max(1) as f32,
+        flow.join(", "),
+        gb.homeless
+    );
     line
 }
 
+/// Buildings to place later: a tool and a tile.
+type Later = Vec<(Tool, (u32, u32))>;
+
+/// Without parks, museums and stations, and what to build in the fourth
+/// year to lift the caps: a city of the right size held back by its caps.
+fn bare(mut c: City) -> (City, Later) {
+    let tool_of = |id: &str| match id {
+        "park" => Some(Tool::Park),
+        "station" => Some(Tool::Station),
+        "museum" => Some(Tool::Museum),
+        _ => None,
+    };
+    let rules = c.rules().unwrap().clone();
+    let later: Later = c.layer.structures().filter_map(|(p, s)| Some((tool_of(&rules.units.get(s.unit? as usize)?.id)?, p))).collect();
+    for (_, at) in &later {
+        c.apply_tool(Tool::Destroy, *at, *at).unwrap();
+    }
+    (c, later)
+}
+
 /// Runs a town for some years: earned rewards are built, a casino is
-/// signed in the third year, utilities are refurbished at 80%,
-/// and one home in twenty is marked historic.
-fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
+/// signed in the third year, worn utilities are refurbished when the
+/// advice says so, one home in twenty is marked historic, and `later` is
+/// built at the start of the fourth year.
+fn play(mut c: City, years: u32, name: &str, later: Later) -> Vec<String> {
     let start = c.date.year;
     let mut lines = Vec::new();
     let (t0, mut ticks, mut fires) = (std::time::Instant::now(), 0u64, 0u32);
+    let mut disasters: std::collections::BTreeMap<String, u32> = Default::default();
     let w = c.width();
     while c.date.year < start + years && !c.ousted() {
         let y = c.date.year;
@@ -775,11 +1196,50 @@ fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
         c.update(opencity_core::city::MS_PER_DAY);
         let gb = c.glassbox.as_ref().unwrap();
         ticks += gb.tick - before;
-        fires += gb.events.iter().filter(|e| e.id == "fire").count() as u32;
+        for e in c.notices.drain(..) {
+            fires += (e.id == "fire") as u32;
+            *disasters.entry(e.id).or_insert(0u32) += 1;
+        }
+        if c.date.day == 2 && c.date.year == start + 3 && c.date.month == 1 && c.width() != 44 && !name.starts_with("short") {
+            // With a university and good schools, the player zones the tech park.
+            zone_tech_park(&mut c);
+        }
+        if c.date.day == 2 && c.date.year == start + 3 && c.date.month == 1 && !later.is_empty() {
+            for (tool, at) in &later {
+                let _ = c.apply_tool(*tool, *at, *at);
+            }
+            eprintln!("[{name}] parks, museums and stations built");
+        }
+        if c.date.day == 2 && name == "big-fixed" && c.date.year == start + 3 && c.date.month == 1 {
+            // The long town of one strip of works, short of power: the
+            // player builds two more plants.
+            for at in [(28, 1), (34, 1)] {
+                let _ = c.apply_tool(Tool::CoalPlant, at, at);
+            }
+            eprintln!("[{name}] two more power plants");
+        }
+        if c.date.day == 2 && name == "short-fixed" && c.date.year == start + 3 && c.date.month == 1 {
+            // The player sees the works are short and zones the empty land.
+            for (k, &(tool, density)) in CITY_BANDS.iter().enumerate().skip(1).filter(|b| b.1 .0 == Tool::ZoneIndustrial) {
+                let l = 9 + k as u32 * 4;
+                c.zone_density = density;
+                for b in 0..6u32 {
+                    let w0 = 2 + 11 * b;
+                    if b == 0 {
+                        continue;
+                    }
+                    let w1 = w0 + 1;
+                    let _ = c.apply_tool(Tool::FireDept, (w0 + 9, l), (w0 + 9, l));
+                    let _ = c.apply_tool(tool, (w1, l), (w0 + 8, l + 2));
+                }
+                c.zone_density = 0;
+            }
+            eprintln!("[{name}] more works zoned");
+        }
         if c.date.day == 2 {
             // Rewards earned are built at the first spot that takes them.
             for p in c.rewards().into_iter().filter(|p| p.earned && p.built < p.limit) {
-                let spot = (0..c.length()).flat_map(|l| [(34, l), (36, l), (38, l), (40, l)]).find(|&at| c.build_landmark(&p.id, at).is_ok());
+                let spot = landmark_spots(&c, &p.id).into_iter().find(|&at| c.build_landmark(&p.id, at).is_ok());
                 if spot.is_none() {
                     eprintln!("[{name}] no room for {}", p.id);
                 }
@@ -787,11 +1247,19 @@ fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
             if c.rewards_on() && c.date.year == start + 2 && c.date.month == 1 && c.business_deals().is_empty() {
                 c.trigger_event("casino_offer").unwrap();
                 c.decide(0).unwrap();
-                let _ = (0..c.length()).flat_map(|l| [(36, l), (38, l)]).find(|&at| c.build_landmark("casino", at).is_ok());
+                let _ = landmark_spots(&c, "casino").into_iter().rev().find(|&at| c.build_landmark("casino", at).is_ok());
             }
-            let worn: Vec<(u32, u32)> = c.layer.structures().filter(|(p, _)| c.refurbish_cost(p.0, p.1).is_some_and(|x| x.1 < 0.8)).map(|(p, _)| p).collect();
-            for p in worn {
-                let _ = c.refurbish(p.0, p.1);
+            // The player follows the advice: refurbish what it says is worn.
+            for a in c.advice() {
+                match a.action {
+                    Some(opencity_core::mayor::AdviceAction::Refurbish { at, .. }) => {
+                        let _ = c.refurbish(at.0, at.1);
+                    }
+                    Some(opencity_core::mayor::AdviceAction::RenewMains { .. }) => {
+                        let _ = c.renew_mains();
+                    }
+                    None => {}
+                }
             }
             if c.date.month == 6 && c.date.year == start + 1 {
                 let homes: Vec<(u32, u32)> =
@@ -802,8 +1270,9 @@ fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
             }
         }
         if c.date.year != y {
-            let line = report(c.date.year - start, &c, fires);
-            eprintln!("[{name}] {line}");
+            let mut line = report(c.date.year - start, &c, fires);
+            line += &format!(" disasters {disasters:?}");
+            eprintln!("[{name}] {}", line.replace('\n', &format!("\n[{name}] ")));
             lines.push(line);
         }
     }
@@ -820,13 +1289,46 @@ fn play(mut c: City, years: u32, name: &str) -> Vec<String> {
 fn balance_report_0291() {
     let years: u32 = std::env::var("BALANCE_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(8);
     // The planned town off, with the mechanics of 0.2.90, and with all;
-    // and a town four times as big, for the caps.
-    let runs = [("off", NONE, 2), ("society", SOCIETY, 2), ("all", Mechanics::ALL, 2), ("big-society", SOCIETY, 8), ("big-all", Mechanics::ALL, 8)];
+    // the same town four times as long on its one strip of works; and a
+    // city laid out for a few thousand people, and the same city with one
+    // band of works where it needs three.
+    // "all" is what a new city plays with (all but ageing); "city-ageing"
+    // adds ageing utilities.
+    let all = Mechanics::NEW_CITY;
+    let runs: [(&str, Mechanics, &str); 13] = [
+        ("off", NONE, "small"),
+        ("society", SOCIETY, "small"),
+        ("all", all, "small"),
+        ("big-society", SOCIETY, "strip"),
+        ("big-all", all, "strip"),
+        ("city-off", NONE, "city"),
+        ("city-society", SOCIETY, "city"),
+        ("city-all", all, "city"),
+        ("city-ageing", Mechanics::ALL, "city"),
+        ("short-all", all, "short"),
+        ("short-fixed", all, "short-fixed"),
+        ("bare-lifted", all, "bare"),
+        ("big-fixed", all, "strip"),
+    ];
     // `BALANCE_RUNS=all,big-all` runs only those.
     let only = std::env::var("BALANCE_RUNS").ok();
     let runs: Vec<_> = runs.iter().filter(|r| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == r.0))).collect();
     let reports: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = runs.iter().map(|(name, m, rows)| s.spawn(move || (name.to_string(), play(planned_town(*m, *rows), years, name)))).collect();
+        let handles: Vec<_> = runs
+            .iter()
+            .map(|(name, m, town)| {
+                s.spawn(move || {
+                    let (c, later) = match *town {
+                        "small" => (planned_town(*m, 2), Vec::new()),
+                        "strip" => (planned_town(*m, 8), Vec::new()),
+                        "city" => (city_town(*m, false, 21), Vec::new()),
+                        "bare" => bare(city_town(*m, false, 21)),
+                        _ => (city_town(*m, true, 21), Vec::new()),
+                    };
+                    (name.to_string(), play(c, years, name, later))
+                })
+            })
+            .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     for (name, lines) in reports {
