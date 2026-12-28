@@ -254,10 +254,19 @@ pub const fn far_hidden(class: Class) -> bool {
 }
 
 /// Distances, in tiles, at which a block steps down a level of detail.
-pub const LEVEL_DISTANCES: [f32; 3] = [12.0, 30.0, 70.0];
+///
+/// The first three are the kit's own: its roof pieces change to a coarser
+/// mesh when a 6 m piece is 60%, 30% and 10% of the screen high, which
+/// with citysim's camera is 1.2, 2.4 and 7.2 tiles away. So from 8 tiles
+/// roofs are the kit's flat, painted ones, as its author meant them to be
+/// seen from afar. The last two are where the small things go.
+pub const LEVEL_DISTANCES: [f32; 5] = [1.5, 3.0, 8.0, 30.0, 70.0];
+
+/// The furthest level.
+pub const LEVELS: usize = LEVEL_DISTANCES.len() + 1;
 
 /// The level of detail of a block `distance` tiles from the eye: 0 close
-/// up, 3 far away. A block that is already at `current` keeps it until it
+/// up, 5 far away. A block that is already at `current` keeps it until it
 /// is a tenth past the distance where it would change, so it does not
 /// flicker between two levels.
 pub fn level_at(distance: f32, current: Option<u8>) -> u8 {
@@ -269,15 +278,29 @@ pub fn level_at(distance: f32, current: Option<u8>) -> u8 {
 }
 
 /// The mesh a module is drawn with at a level of detail: `None` when it
-/// is not drawn at all. Close up everything is drawn in full; further out
-/// the kit's coarser meshes take over (`lods` is how many a module has)
-/// and the small things go: first street furniture, then windows,
+/// is not drawn at all. Levels 0 to 3 are the kit's meshes from the full
+/// one to the coarsest (`lods` is how many coarser ones a module has).
+/// From level 4 street furniture goes, from level 5 windows, doors,
 /// mouldings and what is under the walls.
 pub fn lod_for(class: Class, lods: usize, level: u8) -> Option<usize> {
-    if (level >= 2 && class == Class::Prop) || (level >= 3 && far_hidden(class)) {
+    if (level >= 4 && class == Class::Prop) || (level >= 5 && far_hidden(class)) {
         return None;
     }
-    Some((level as usize).min(lods))
+    Some((level as usize).min(3).min(lods))
+}
+
+/// Two of the kit's four windows have no coarser mesh. Past the point
+/// where the others change to theirs (level 2), they borrow them: each
+/// has a twin with the same frame (A and B, C and D).
+pub fn stand_in(module: ModuleId, level: u8) -> ModuleId {
+    if level < 2 {
+        return module;
+    }
+    match modules::get(module).name {
+        "I_WindowA" => modules::id("I_WindowB"),
+        "I_WindowC" => modules::id("I_WindowD"),
+        _ => module,
+    }
 }
 
 /// A facade line: its left end as seen from the street and the way it faces.
@@ -1073,17 +1096,17 @@ mod tests {
 
     #[test]
     fn detail_falls_with_distance() {
-        assert_eq!([5.0, 20.0, 50.0, 400.0].map(|d| level_at(d, None)), [0, 1, 2, 3]);
+        assert_eq!([1.0, 2.0, 5.0, 20.0, 50.0, 400.0].map(|d| level_at(d, None)), [0, 1, 2, 3, 4, 5]);
         // A block keeps its level just past a threshold, either way.
-        assert_eq!((level_at(13.0, Some(0)), level_at(11.5, Some(1)), level_at(15.0, Some(0)), level_at(9.0, Some(1))), (0, 1, 1, 0));
-        assert_eq!(lod_for(Class::Roof, 3, 0), Some(0));
-        assert_eq!(lod_for(Class::Roof, 3, 1), Some(1));
-        assert_eq!(lod_for(Class::Roof, 3, 3), Some(3));
-        assert_eq!(lod_for(Class::Wall, 0, 3), Some(0));
-        assert_eq!(lod_for(Class::Prop, 0, 1), Some(0));
-        assert_eq!(lod_for(Class::Prop, 0, 2), None);
-        assert_eq!(lod_for(Class::Opening, 2, 2), Some(2));
-        assert_eq!(lod_for(Class::Opening, 2, 3), None);
+        assert_eq!((level_at(8.5, Some(2)), level_at(7.5, Some(3)), level_at(10.0, Some(2)), level_at(6.0, Some(3))), (2, 3, 3, 2));
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|l| lod_for(Class::Roof, 3, l)), [Some(0), Some(1), Some(2), Some(3), Some(3), Some(3)]);
+        assert_eq!(lod_for(Class::Wall, 0, 5), Some(0));
+        assert_eq!((lod_for(Class::Prop, 0, 3), lod_for(Class::Prop, 0, 4)), (Some(0), None));
+        assert_eq!((lod_for(Class::Opening, 2, 4), lod_for(Class::Opening, 2, 5)), (Some(2), None));
+        // Windows without a coarser mesh borrow their twin's, far enough away.
+        let (a, b) = (modules::id("I_WindowA"), modules::id("I_WindowB"));
+        assert_eq!((stand_in(a, 1), stand_in(a, 2), stand_in(b, 3)), (a, b, b));
+        assert_eq!((modules::get(a).lo, modules::get(a).hi), (modules::get(b).lo, modules::get(b).hi));
         let plan = generate(&spec(4, 3, [true; 4], 3));
         let s = plan.stats();
         assert!(s.triangles_far * 10 < s.triangles, "{s:?}");

@@ -16,7 +16,7 @@ use opencity_core::City;
 use opencity_kit::block::find_blocks;
 use opencity_kit::modules::{self, ModuleId, MODULES};
 use opencity_kit::pack::Kit;
-use opencity_kit::roman::{axes, generate, level_at, lod_for, TILE, WALL_FINISHES};
+use opencity_kit::roman::{axes, generate, level_at, lod_for, stand_in, LEVELS, TILE, WALL_FINISHES};
 
 use crate::gpu::{Gpu, GpuMesh, Instance};
 
@@ -60,7 +60,7 @@ pub struct Report {
     pub draw_calls: usize,
     pub triangles: usize,
     /// Blocks at each level of detail, nearest first.
-    pub levels: [usize; 4],
+    pub levels: [usize; LEVELS],
 }
 
 pub struct KitView {
@@ -177,13 +177,13 @@ impl KitView {
         }
         self.stale = false;
         let mut groups: HashMap<ModelKey, Vec<Instance>> = HashMap::new();
-        let mut levels = [0usize; 4];
+        let mut levels = [0usize; LEVELS];
         for b in &self.blocks {
-            levels[b.level.min(3) as usize] += 1;
+            levels[(b.level as usize).min(LEVELS - 1)] += 1;
             for p in &b.pieces {
-                let m = modules::get(p.module);
-                if let Some(lod) = lod_for(m.class, self.lods[p.module as usize], b.level) {
-                    groups.entry((p.module, lod as u8, p.finish)).or_default().push(p.instance);
+                let module = stand_in(p.module, b.level);
+                if let Some(lod) = lod_for(modules::get(module).class, self.lods[module as usize], b.level) {
+                    groups.entry((module, lod as u8, p.finish)).or_default().push(p.instance);
                 }
             }
         }

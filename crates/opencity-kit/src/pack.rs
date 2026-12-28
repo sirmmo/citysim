@@ -175,13 +175,16 @@ impl Kit {
         let mut entries = BTreeMap::new();
         for m in MODULES {
             let material = if matches!(m.class, Class::Wall | Class::Floor) { WALL_FINISHES[0].to_string() } else { format!("box:{:?}", m.class) };
-            // A storey's box stops a finger short of the next storey or of
-            // the flat roof laid on it, so the two do not flicker.
-            let mut hi = m.hi;
+            // A storey's box stops short of the flat roof laid on it, which
+            // is raised as much, so the two do not flicker.
+            let (mut lo, mut hi) = (m.lo, m.hi);
             if m.class == Class::Floor {
-                hi[1] -= 0.02;
+                hi[1] -= 0.05;
+            } else if m.name == "I_FacadeRoof" {
+                lo[1] += 0.05;
+                hi[1] += 0.05;
             }
-            entries.insert(m.name.to_string(), ModuleEntry { lo: m.lo, hi, lods: vec![Lod { mesh: String::new(), triangles: 12, materials: vec![material] }] });
+            entries.insert(m.name.to_string(), ModuleEntry { lo, hi, lods: vec![Lod { mesh: String::new(), triangles: 12, materials: vec![material] }] });
         }
         let manifest = Manifest { kit: "placeholder boxes".into(), notice: String::new(), materials, modules: entries };
         Self { manifest, files: HashMap::new(), placeholder: true }
@@ -369,7 +372,7 @@ mod tests {
             let part = &mesh.parts[0];
             assert!(kit.manifest.materials.contains_key(&part.material), "{}", m.name);
             for p in &part.positions {
-                assert!((0..3).all(|a| p[a] >= m.lo[a] - 1e-5 && p[a] <= m.hi[a] + 1e-5));
+                assert!((0..3).all(|a| p[a] >= m.lo[a] - 0.06 && p[a] <= m.hi[a] + 0.06));
             }
             assert!(mesh.triangles() >= 2 && mesh.triangles() <= 12);
         }

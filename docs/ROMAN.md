@@ -207,12 +207,44 @@ whichever way it is turned. The shading comes from the vertex normals in
 the shader, turned with each instance, so one mesh serves all four sides
 of a block.
 
-A block's **level of detail** follows its distance from the eye, in four
-steps at 12, 30 and 70 tiles (with a tenth of leeway, so a block does
-not flicker between two): nearer, every module in full; further, the
-kit's coarser meshes where it has them (roof tiles, windows, pierced
-walls); from 30 tiles no street furniture; from 70 tiles no windows,
-doors, mouldings, bases or rooms behind the openings either.
+A block's **level of detail** follows its distance from the eye, in six
+steps at 1.5, 3, 8, 30 and 70 tiles (with a tenth of leeway, so a block
+does not flicker between two). The first three are the kit's own rule:
+its roof pieces change mesh when a 6 m piece is 60%, 30% and 10% of the
+screen high, which with citysim's camera is 1.2, 2.4 and 7.2 tiles away.
+So from 8 tiles a roof is the kit's flat, painted one (4 to 12 triangles
+for a piece that has 1,000 to 1,500 close up), as its author meant it to
+be seen from afar; windows and pierced walls change the same way, and
+the two windows without a coarser mesh borrow their twin's. From 30
+tiles there is no street furniture; from 70 tiles no windows, doors,
+mouldings, bases or rooms behind the openings either.
+
+### Numbers
+
+The demo town: 16 blocks, 152 houses (53 of them shops), 6,070 modules
+placed, 80 different modules. `--bench-frames` in the dev container, a
+release build at 1280 × 800 on Mesa's software renderer (no GPU, so the
+times say little about a real one; the draw calls and triangles are
+exact):
+
+| Eye, tiles from the town | Blocks at level | Modules drawn | Draw calls | Triangles | ms a frame |
+|---|---|---|---|---|---|
+| 5 | 10 at 2, 6 at 3 | 6,070 | 141 | 613,000 | 119 |
+| 8 | 7 at 2, 9 at 3 | 6,070 | 141 | 562,000 | 132 |
+| 24 (the demo's opening view) | 15 at 3, 1 at 4 | 6,042 | 137 | 473,000 | 152 |
+| 45 | 16 at 4 | 5,772 | 112 | 308,000 | 107 |
+| 90 | 16 at 5 | 1,993 | 75 | 77,000 | 75 |
+| the same town, a model per plot | | 126 plots | 2 | 252 | 21 |
+| the same blocks as boxes (`--roman-boxes`), from 24 | 15 at 3, 1 at 4 | 6,042 | 100 | 71,000 | 58 |
+
+The rest of the scene (ground and streets) is 8 draw calls and 17,000
+triangles, not counted in the table. Drawn in full, the town would be 1.55 million triangles, half
+of them roof tiles: every tile of the kit's roofs is modelled. At the
+opening view the roofs are 42,000; what weighs then is street furniture
+(170,000: cypresses, pots, stalls), door leaves (63,000), mouldings
+(59,000) and windows (58,000).
+`cargo test -p opencity-kit -- --ignored --nocapture figures` prints
+these by class and module for every level.
 
 ## What the kit has, and what it lacks
 

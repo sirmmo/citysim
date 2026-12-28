@@ -129,6 +129,34 @@ mod tests {
         assert_ne!(blocks[0].spec.seed, find_blocks(&c, 2)[0].spec.seed);
     }
 
+    /// Prints what the demo town is made of, by level of detail:
+    /// `cargo test -p opencity-kit -- --ignored --nocapture figures`.
+    #[test]
+    #[ignore = "prints figures"]
+    fn figures_of_the_demo_town() {
+        use crate::modules::{self, Class};
+        use crate::roman::{generate, lod_for, stand_in, LEVELS};
+        let plans: Vec<_> = find_blocks(&town(), 0).iter().map(|b| generate(&b.spec)).collect();
+        for level in 0..LEVELS as u8 {
+            let mut by_class: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+            let mut by_module: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
+            for p in plans.iter().flat_map(|p| &p.pieces) {
+                let m = modules::get(stand_in(p.module, level));
+                let Some(lod) = lod_for(m.class, m.lods(), level) else { continue };
+                let class = format!("{:?}", if m.class == Class::Floor { Class::Wall } else { m.class });
+                for e in [by_class.entry(class).or_default(), by_module.entry(m.name).or_default()] {
+                    e.0 += 1;
+                    e.1 += m.tris[lod] as usize;
+                }
+            }
+            let total: usize = by_class.values().map(|v| v.1).sum();
+            let mut top: Vec<_> = by_module.into_iter().collect();
+            top.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
+            println!("level {level}: {total} triangles; by class (pieces, triangles) {by_class:?}");
+            println!("  most: {:?}", &top[..top.len().min(8)]);
+        }
+    }
+
     #[test]
     fn big_zones_are_cut_and_lone_plots_are_blocks_too() {
         let mut c = City::new(Terrain::flat(40, 40), None, Footprints::builtin(), 3);

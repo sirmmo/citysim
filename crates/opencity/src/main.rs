@@ -2498,7 +2498,10 @@ async fn main() -> Result<()> {
     if s.args.roman_demo {
         // Look at the whole town from the south-east.
         if let Some((centre, size)) = kitview::town_bounds(&game.city) {
-            game.camera.target = macroquad::prelude::vec3(centre.x, game.camera.target.y, centre.y);
+            // The eye turns about a point on the town's ground, so views
+            // from street level (--look-at) stay above it.
+            let ground = game.city.terrain.tile_max(centre.x as u32, centre.y as u32) as f32;
+            game.camera.target = macroquad::prelude::vec3(centre.x, ground, centre.y);
             game.camera.distance = size.max_element() * 1.25;
             game.camera.yaw = 35f32.to_radians();
             game.camera.pitch = 36f32.to_radians();
