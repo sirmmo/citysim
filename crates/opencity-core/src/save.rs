@@ -153,6 +153,19 @@ mod tests {
         let d = load(buf.as_slice(), Footprints::builtin()).unwrap();
         assert_eq!(c.layer, d.layer);
         assert_eq!(c.fund, d.fund);
+        // The seed the city was made with is kept.
+        assert_eq!((c.meta.seed, d.meta.seed), (Some(3), Some(3)));
+    }
+
+    #[test]
+    fn a_save_from_before_the_seed_was_kept_loads_without_one() {
+        let path = format!("{}/tests/fixtures/pre-0290.ocsave.json", env!("CARGO_MANIFEST_DIR"));
+        let old = load(std::fs::File::open(path).unwrap(), Footprints::builtin()).unwrap();
+        assert_eq!(old.meta.seed, None);
+        // And stays without one when saved again.
+        let mut buf = Vec::new();
+        save(&old, &mut buf).unwrap();
+        assert_eq!(load(buf.as_slice(), Footprints::builtin()).unwrap().meta.seed, None);
     }
 
     #[test]

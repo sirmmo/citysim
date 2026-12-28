@@ -40,7 +40,8 @@ fn is_street(city: &City, w: i64, l: i64) -> bool {
 
 /// Cuts the city's residential and commercial plots into blocks, the
 /// biggest rectangle first from the north-west. The same city gives the
-/// same blocks, and each block's seed comes from `seed` and its place.
+/// same blocks, and each block's seed comes from `seed` (the city's own,
+/// `CityMeta::seed`) and its place.
 pub fn find_blocks(city: &City, seed: u64) -> Vec<Block> {
     let (width, length) = (city.width(), city.length());
     let mut taken = vec![false; (width * length) as usize];
@@ -127,6 +128,8 @@ mod tests {
         assert!(blocks.iter().any(|b| b.spec.commerce > 0.5) && blocks.iter().any(|b| b.spec.commerce < 0.5));
         assert_eq!(blocks, find_blocks(&c, 1));
         assert_ne!(blocks[0].spec.seed, find_blocks(&c, 2)[0].spec.seed);
+        // The city keeps the seed it was made with, for its blocks.
+        assert_eq!(c.meta.seed, Some(3));
     }
 
     /// Prints what the demo town is made of, by level of detail:

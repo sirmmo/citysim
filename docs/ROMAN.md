@@ -37,6 +37,9 @@ repository, and not as input to AI or machine-learning models. So:
 * The pack is **not distributed with citysim**. Releases, the browser
   build and the Android build do not contain it (`xtask` leaves
   `assets/kits/` out of both), and CI never sees it.
+* The **browser build downloads the pack** the first time Roman blocks
+  are to be drawn, from a host that only answers the game's own pages
+  ([In the browser](#in-the-browser)).
 * **Owners of the kit build the pack themselves** with
   `tools/roman-pack.py`.
 * Without the pack citysim builds, runs and passes its tests, and
@@ -82,6 +85,20 @@ source checkout. To install it in a release, copy it to
 `assets/kits/roman.kit`. The format is described in
 `crates/opencity-kit/src/pack.rs`.
 
+## In the browser
+
+The browser build's data download has no kit. When Roman blocks are
+first wanted (the option on, in an ancient town) the game fetches
+`https://packs.fantasymaps.org/citysim/roman.kit`, once, and draws the
+usual buildings until it arrives. **View > Roman blocks** is offered
+while the pack can still be had, and `?roman-blocks` or `?roman-demo`
+after the page's address turn it on from the start. If the pack does not
+come (no network, or a page the host does not answer: it lists the
+origins that may read it, so copies of the game hosted elsewhere get
+none), the town keeps its buildings, the menu entry goes and the log
+says so once. `?roman-kit=<address>` names another place to fetch it
+from. The Android build has no pack and does not download one.
+
 ## Trying it
 
 ```sh
@@ -122,7 +139,10 @@ growth adds storeys.
 The generator (`opencity_kit::roman::generate`) takes the block's size,
 its street sides and a **seed**, and gives the same plan for the same
 input on every machine (it has its own small random generator). A
-block's seed comes from its place in the city.
+block's seed comes from the seed the city was made with (kept in the
+save, `meta.seed`) and the block's place, so two cities do not share
+their blocks. Cities saved before the seed was kept have none: their
+blocks come from their place alone, the same at every load.
 
 ### Rules learned from the kit
 
@@ -221,8 +241,9 @@ mouldings, bases or rooms behind the openings either.
 
 ### Numbers
 
-The demo town: 16 blocks, 152 houses (53 of them shops), 6,070 modules
-placed, 80 different modules. `--bench-frames` in the dev container, a
+The demo town on the default map (seed 0; `--seed` gives other blocks):
+16 blocks, 152 houses (53 of them shops), 6,070 modules placed, 80
+different modules. `--bench-frames` in the dev container, a
 release build at 1280 × 800 on Mesa's software renderer (no GPU, so the
 times say little about a real one; the draw calls and triangles are
 exact):

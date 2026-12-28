@@ -258,7 +258,8 @@ struct Args {
     roman_blocks: bool,
     /// The Roman kit pack (default: kits/roman.kit in the data folder,
     /// then dist/kits/roman.kit beside it, where tools/roman-pack.py
-    /// writes it).
+    /// writes it). In the browser it is an address to download the pack
+    /// from instead of packs.fantasymaps.org.
     #[arg(long, value_name = "FILE", env = "CITYSIM_ROMAN_KIT")]
     roman_kit: Option<PathBuf>,
     /// Draw the Roman blocks with a plain box for every module of the
@@ -705,7 +706,21 @@ struct Game {
     roman_installed: bool,
     /// The Roman kit, while the renderer is not drawing with it.
     roman_kit: Option<opencity_kit::pack::Kit>,
+    /// The browser build downloads the kit the first time Roman blocks
+    /// are to be drawn: where from, the download under way, and whether
+    /// it was tried (it is tried once).
+    #[cfg(target_arch = "wasm32")]
+    roman_url: String,
+    #[cfg(target_arch = "wasm32")]
+    roman_download: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
+    #[cfg(target_arch = "wasm32")]
+    roman_tried: bool,
 }
+
+/// Where the browser build downloads the Roman kit pack from. The host
+/// only answers the pages that may use it (docs/ROMAN.md).
+#[cfg(target_arch = "wasm32")]
+const ROMAN_KIT_URL: &str = "https://packs.fantasymaps.org/citysim/roman.kit";
 
 /// A city run for OpenTactics: the link it came from, and the last report.
 struct HoldingSession {
@@ -1263,12 +1278,53 @@ impl Game {
     fn sync_roman(&mut self) {
         let ancient = self.skin.as_ref().is_some_and(|s| s.era == "Antiquity");
         let want = self.roman_on && ancient;
+        // In the browser the kit is not part of the game's download: it
+        // is fetched the first time it is wanted, once.
+        #[cfg(target_arch = "wasm32")]
+        if want && !self.renderer.has_kit() && self.roman_kit.is_none() && !self.roman_tried {
+            self.roman_tried = true;
+            self.roman_download = Some(web::fetch_bytes(&self.roman_url));
+            self.message = Some(("Downloading the Roman blocks…".to_string(), get_time() + 6.0));
+        }
         if want && !self.renderer.has_kit() {
             if let Some(kit) = self.roman_kit.take() {
                 self.renderer.set_kit(Some(kit));
             }
         } else if !want && self.renderer.has_kit() {
             self.roman_kit = self.renderer.set_kit(None);
+        }
+    }
+
+    /// Whether View > Roman blocks is offered: with a kit installed, or
+    /// in the browser while the kit can still be had.
+    fn roman_offered(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if !self.roman_tried || self.roman_download.is_some() {
+            return true;
+        }
+        self.roman_installed
+    }
+
+    /// Picks up the Roman kit the browser was downloading. Without it
+    /// (no network, a page the host does not answer) the town keeps its
+    /// usual buildings and the menu entry goes: said once, in the log.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_roman(&mut self) {
+        let Some(rx) = &self.roman_download else { return };
+        let got = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("the download was dropped".to_string()),
+        };
+        self.roman_download = None;
+        match got.and_then(|bytes| opencity_kit::pack::Kit::from_bytes(&bytes).map_err(|e| e.to_string())) {
+            Ok(kit) => {
+                log::info!("Roman kit: {} ({} modules)", kit.manifest.kit, kit.manifest.modules.len());
+                self.roman_installed = true;
+                self.roman_kit = Some(kit);
+                self.sync_roman();
+            }
+            Err(e) => log::info!("no Roman kit pack ({e}): ancient towns keep their usual buildings"),
         }
     }
 
@@ -1792,6 +1848,8 @@ impl Game {
     fn frame(&mut self) -> bool {
         #[cfg(not(target_os = "android"))]
         self.poll_bake();
+        #[cfg(target_arch = "wasm32")]
+        self.poll_roman();
         let mouse: Vec2 = mouse_position().into();
         let mouse_delta = mouse - self.last_mouse;
         self.last_mouse = mouse;
@@ -1832,7 +1890,7 @@ impl Game {
                 region: self.region.as_ref(),
                 holding,
                 road_detail: self.renderer.road_detail(),
-                roman_blocks: self.roman_installed.then_some(self.roman_on),
+                roman_blocks: self.roman_offered().then_some(self.roman_on),
             };
             let mut commands = Vec::new();
             egui_macroquad::ui(|ctx| {
@@ -2251,7 +2309,15 @@ async fn main() -> Result<()> {
     let ui = Ui::new(&mut renderer);
     log::info!("city {}: {}×{} tiles", city.meta.name.as_deref().unwrap_or("(unnamed)"), city.width(), city.length());
     let skins = Skin::load_all(&data_dir);
-    let roman_kit = load_roman_kit(&data_dir, s.args.roman_kit.as_deref(), s.args.roman_boxes);
+    // An address instead of a file is for the browser build, which
+    // downloads the kit when it is first wanted.
+    let roman_address = s.args.roman_kit.as_ref().map(|p| p.to_string_lossy().into_owned()).filter(|p| p.contains("://"));
+    let roman_file = if roman_address.is_some() { None } else { s.args.roman_kit.as_deref() };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(a) = &roman_address {
+        log::warn!("--roman-kit {a}: only the browser build downloads the kit; give a file");
+    }
+    let roman_kit = load_roman_kit(&data_dir, roman_file, s.args.roman_boxes);
     let mut game = Game {
         camera: OrbitCamera::new(city.width(), city.length()),
         city,
@@ -2300,7 +2366,15 @@ async fn main() -> Result<()> {
         no_ui: false,
         roman_on: s.args.roman_blocks || s.args.roman_boxes || s.args.roman_demo || s.settings.graphics.roman_blocks,
         roman_installed: roman_kit.is_some(),
+        // With a kit at hand (boxes, or one packed into the page's own
+        // data) nothing is downloaded.
+        #[cfg(target_arch = "wasm32")]
+        roman_tried: roman_kit.is_some(),
         roman_kit,
+        #[cfg(target_arch = "wasm32")]
+        roman_url: roman_address.unwrap_or_else(|| ROMAN_KIT_URL.to_string()),
+        #[cfg(target_arch = "wasm32")]
+        roman_download: None,
     };
     game.apply_skin();
     game.crossings = game.city.crossings();

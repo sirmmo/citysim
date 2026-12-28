@@ -190,6 +190,17 @@ pub fn download_bytes(name: &str, bytes: &[u8]) {
     unsafe { citysim_download(JsObject::string(name), JsObject::buffer(bytes)) }
 }
 
+/// Downloads a file from any address whose server lets this page read it.
+/// The answer comes between frames; a refusal or a missing file is an
+/// error, said once.
+pub fn fetch_bytes(url: &str) -> std::sync::mpsc::Receiver<Result<Vec<u8>, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    macroquad::miniquad::fs::load_file(url, move |r| {
+        let _ = tx.send(r.map_err(|e| e.to_string()));
+    });
+    rx
+}
+
 /// An HTTP request in flight; the browser answers it between frames.
 #[derive(Debug)]
 pub struct Request(u32);

@@ -76,8 +76,6 @@ pub struct KitView {
     /// The batches no longer match the blocks.
     stale: bool,
     report: Report,
-    /// Mixed into every block's seed.
-    pub seed: u64,
 }
 
 fn rgba(c: [f32; 4], k: f32) -> [u8; 4] {
@@ -99,7 +97,6 @@ impl KitView {
             batches: Vec::new(),
             stale: true,
             report: Report::default(),
-            seed: 0,
         }
     }
 
@@ -125,7 +122,9 @@ impl KitView {
         self.covered.clear();
         self.report = Report::default();
         let k = 1.0 / TILE;
-        for block in find_blocks(city, self.seed) {
+        // Each block's plan comes from the city's seed and the block's
+        // place: cities saved before the seed was kept use 0.
+        for block in find_blocks(city, city.meta.seed.unwrap_or(0)) {
             let (w0, l0) = block.origin;
             let (bw, bl) = block.spec.tiles;
             // The houses stand on the block's highest ground; what the

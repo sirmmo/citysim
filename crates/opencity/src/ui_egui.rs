@@ -883,7 +883,8 @@ impl EguiUi {
                             }
                         }
                     });
-                    // Only with the Roman kit pack installed (docs/ROMAN.md).
+                    // Only with the Roman kit pack installed, or in the browser,
+                    // which downloads it when first asked (docs/ROMAN.md).
                     if let Some(mut on) = view.roman_blocks {
                         if ui
                             .checkbox(&mut on, "Roman blocks")

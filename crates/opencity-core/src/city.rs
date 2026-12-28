@@ -139,6 +139,11 @@ pub struct CityMeta {
     /// The holding of another game (OpenTactics) this city is run for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holding: Option<HoldingMeta>,
+    /// The seed the city was made with, kept for what is drawn by chance
+    /// and must stay the same from one day to the next (the plan of each
+    /// Roman block). Cities saved before it was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 /// A city run as a holding of another game: an OpenTactics city whose
@@ -343,7 +348,7 @@ impl City {
     pub fn new(terrain: Terrain, tree_density: Option<&[i32]>, footprints: Footprints, seed: u64) -> Self {
         let (width, length) = (terrain.width(), terrain.length());
         let mut city = Self {
-            meta: CityMeta::default(),
+            meta: CityMeta { seed: Some(seed), ..CityMeta::default() },
             layer: BuildingLayer::new(width, length),
             terrain,
             fund: FUND_START,
