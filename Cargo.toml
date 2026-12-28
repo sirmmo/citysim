@@ -6,6 +6,7 @@ members = [
     "crates/opencity-assets",
     "crates/opencity-geo",
     "crates/opencity-zeroad",
+    "crates/opencity-kit",
     "crates/opencity-cli",
     "crates/opencity",
     "xtask",
@@ -26,6 +27,7 @@ opencity-mapgen = { path = "crates/opencity-mapgen" }
 opencity-assets = { path = "crates/opencity-assets" }
 opencity-geo = { path = "crates/opencity-geo" }
 opencity-zeroad = { path = "crates/opencity-zeroad" }
+opencity-kit = { path = "crates/opencity-kit" }
 
 anyhow = "=1.0.98"
 egui-macroquad = "=0.17.3"

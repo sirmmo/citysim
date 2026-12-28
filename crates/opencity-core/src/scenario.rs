@@ -127,6 +127,50 @@ pub fn demo_town(city: &mut City) {
     try_tool_on(city, Tool::Park, (w0 + 1, l1.saturating_sub(1)), (w0 + 3, l1.saturating_sub(1)));
 }
 
+/// Lays out a small Roman town around the map centre, for looking at
+/// blocks of homes and shops (`--roman-demo`): a grid of paved streets
+/// with blocks of several sizes between them, from one tile to five by
+/// three, some of homes and some of shops. No power, no services.
+pub fn roman_demo(city: &mut City) {
+    city.research_all();
+    // Blocks of these many tiles, west to east and north to south, with
+    // a street between each and all round.
+    let (cols, rows) = ([4u32, 3, 5, 2], [3u32, 3, 2, 1]);
+    let (span_w, span_l) = (cols.iter().sum::<u32>() + cols.len() as u32, rows.iter().sum::<u32>() + rows.len() as u32);
+    let w0 = (city.width() / 2).saturating_sub(span_w / 2).max(1);
+    let l0 = (city.length() / 2).saturating_sub(span_l / 2).max(1);
+    let (w1, l1) = ((w0 + span_w).min(city.width() - 2), (l0 + span_l).min(city.length() - 2));
+    // Level the site at its median height (at least dry land).
+    let mut heights: Vec<i8> = (l0..=l1 + 1).flat_map(|l| (w0..=w1 + 1).map(move |w| (w, l))).map(|(w, l)| city.terrain.corner(w, l)).collect();
+    heights.sort_unstable();
+    let level = heights[heights.len() / 2].max(1);
+    city.terrain.level_area(w0.saturating_sub(1), l0.saturating_sub(1), w1 + 1, l1 + 1, level);
+    try_tool_on(city, Tool::Destroy, (w0, l0), (w1, l1));
+    // The streets the rules have for an old town.
+    let street = if city.rules().is_none_or(|r| r.allows(Tool::PavedStreet.id())) { Tool::PavedStreet } else { Tool::Road };
+    let (mut ws, mut ls) = (vec![w0], vec![l0]);
+    for c in cols {
+        ws.push(ws.last().unwrap() + c + 1);
+    }
+    for r in rows {
+        ls.push(ls.last().unwrap() + r + 1);
+    }
+    for l in &ls {
+        try_tool_on(city, street, (w0, *l), (w1, *l));
+    }
+    for w in &ws {
+        try_tool_on(city, street, (*w, l0), (*w, l1));
+    }
+    // Shops along the two middle streets, homes elsewhere.
+    for (i, w) in ws.windows(2).enumerate() {
+        for (j, l) in ls.windows(2).enumerate() {
+            let shops = (i == 1 || j == 1) && (i + j) % 2 == 0 || (i, j) == (2, 2);
+            let tool = if shops { Tool::ZoneCommercial } else { Tool::ZoneResidential };
+            try_tool_on(city, tool, (w[0] + 1, l[0] + 1), ((w[1] - 1).min(w1), (l[1] - 1).min(l1)));
+        }
+    }
+}
+
 fn try_tool_on(city: &mut City, tool: Tool, a: (u32, u32), b: (u32, u32)) {
     let _ = city.apply_tool(tool, a, b);
 }
@@ -149,5 +193,16 @@ mod tests {
         assert!(c.values.power > 0);
         // Modern towns get a highway; streets are asphalt.
         assert!(c.layer.structures().any(|(_, s)| s.road == crate::RoadKind::Highway));
+    }
+
+    #[test]
+    fn roman_demo_lays_out_sixteen_blocks() {
+        let mut c = City::new(Terrain::flat(60, 60), None, Footprints::builtin(), 5);
+        roman_demo(&mut c);
+        let count = |code| c.layer.structures().filter(|(_, s)| s.code == code).count();
+        // 14 by 9 tiles of plots in all, some of them shops.
+        assert_eq!(count(crate::StructureCode::Residential) + count(crate::StructureCode::Commercial), 14 * 9);
+        assert!(count(crate::StructureCode::Commercial) >= 20);
+        assert!(c.layer.structures().filter(|(_, s)| s.code == crate::StructureCode::Road).all(|(_, s)| s.road == crate::RoadKind::PavedStreet));
     }
 }
