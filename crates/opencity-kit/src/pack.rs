@@ -175,10 +175,13 @@ impl Kit {
         let mut entries = BTreeMap::new();
         for m in MODULES {
             let material = if matches!(m.class, Class::Wall | Class::Floor) { WALL_FINISHES[0].to_string() } else { format!("box:{:?}", m.class) };
-            entries.insert(
-                m.name.to_string(),
-                ModuleEntry { lo: m.lo, hi: m.hi, lods: vec![Lod { mesh: String::new(), triangles: 12, materials: vec![material] }] },
-            );
+            // A storey's box stops a finger short of the next storey or of
+            // the flat roof laid on it, so the two do not flicker.
+            let mut hi = m.hi;
+            if m.class == Class::Floor {
+                hi[1] -= 0.02;
+            }
+            entries.insert(m.name.to_string(), ModuleEntry { lo: m.lo, hi, lods: vec![Lod { mesh: String::new(), triangles: 12, materials: vec![material] }] });
         }
         let manifest = Manifest { kit: "placeholder boxes".into(), notice: String::new(), materials, modules: entries };
         Self { manifest, files: HashMap::new(), placeholder: true }

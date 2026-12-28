@@ -1275,6 +1275,7 @@ dependencies = [
  "opencity-assets",
  "opencity-core",
  "opencity-geo",
+ "opencity-kit",
  "opencity-mapgen",
  "opencity-zeroad",
  "sapp-jsutils",

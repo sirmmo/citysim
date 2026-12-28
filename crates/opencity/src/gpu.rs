@@ -55,6 +55,35 @@ void main() {
     uv = in_uv;
 }"#;
 
+/// Like [`VERTEX`], but shaded here from the normal, turned with the
+/// instance: for kit modules, where one mesh serves walls facing every way
+/// (the colours of other models have their shading baked in).
+const VERTEX_LIT: &str = r#"#version 100
+attribute vec3 in_pos;
+attribute vec2 in_uv;
+attribute vec4 in_color;
+attribute vec4 in_normal;
+attribute vec3 inst_pos;
+attribute vec2 inst_shear;
+attribute vec4 inst_turn;
+uniform mat4 mvp;
+uniform vec4 light;
+uniform vec4 blend;
+varying lowp vec4 color;
+varying lowp vec2 uv;
+void main() {
+    vec3 p = vec3(inst_turn.x * in_pos.x - inst_turn.y * in_pos.z + inst_turn.z, in_pos.y, inst_turn.y * in_pos.x + inst_turn.x * in_pos.z + inst_turn.w);
+    p.y += p.x * inst_shear.x + p.z * inst_shear.y;
+    gl_Position = mvp * vec4(p + inst_pos, 1.0);
+    vec3 n = vec3(inst_turn.x * in_normal.x - inst_turn.y * in_normal.z, in_normal.y, inst_turn.y * in_normal.x + inst_turn.x * in_normal.z);
+    // The sun of `render::LIGHT`, and its share of the light.
+    float shade = 0.55 + 0.45 * max(dot(normalize(n), vec3(-0.4467, 0.8437, -0.2978)), 0.0);
+    vec4 c = in_color / 255.0;
+    c.rgb = mix(c.rgb * shade, blend.rgb, blend.a);
+    color = vec4(c.rgb * light.rgb, c.a);
+    uv = in_uv;
+}"#;
+
 const FRAGMENT: &str = r#"#version 100
 varying lowp vec4 color;
 varying lowp vec2 uv;
@@ -96,8 +125,13 @@ pub struct GpuMesh {
 
 pub struct Gpu {
     pipeline: mq::Pipeline,
+    /// The pipeline of [`VERTEX_LIT`]; none if its shader failed.
+    lit: Option<mq::Pipeline>,
     white: TextureId,
     identity: BufferId,
+    /// Draw calls and triangles since the start (benchmarks).
+    calls: std::cell::Cell<u64>,
+    triangles: std::cell::Cell<u64>,
 }
 
 fn ctx() -> &'static mut dyn mq::RenderingBackend {
@@ -113,7 +147,7 @@ impl Gpu {
             log::info!("GPU instancing unavailable, using the compatibility renderer");
             return None;
         }
-        let meta = ShaderMeta {
+        let meta = || ShaderMeta {
             images: vec!["tex".to_string()],
             uniforms: UniformBlockLayout {
                 uniforms: vec![
@@ -123,7 +157,7 @@ impl Gpu {
                 ],
             },
         };
-        let shader = match ctx.new_shader(ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT }, meta) {
+        let shader = match ctx.new_shader(ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT }, meta()) {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("instanced shader failed ({e:?}), using the compatibility renderer");
@@ -146,9 +180,47 @@ impl Gpu {
             shader,
             PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
         );
+        let lit = match ctx.new_shader(ShaderSource::Glsl { vertex: VERTEX_LIT, fragment: FRAGMENT }, meta()) {
+            Ok(shader) => Some(ctx.new_pipeline(
+                &[
+                    BufferLayout { stride: std::mem::size_of::<Vertex>() as i32, ..Default::default() },
+                    BufferLayout { stride: std::mem::size_of::<Instance>() as i32, step_func: VertexStep::PerInstance, step_rate: 1 },
+                ],
+                &[
+                    VertexAttribute::new("in_pos", VertexFormat::Float3),
+                    VertexAttribute::new("in_uv", VertexFormat::Float2),
+                    VertexAttribute::new("in_color", VertexFormat::Byte4),
+                    VertexAttribute::new("in_normal", VertexFormat::Float4),
+                    VertexAttribute::with_buffer("inst_pos", VertexFormat::Float3, 1),
+                    VertexAttribute::with_buffer("inst_shear", VertexFormat::Float2, 1),
+                    VertexAttribute::with_buffer("inst_turn", VertexFormat::Float4, 1),
+                ],
+                shader,
+                PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
+            )),
+            Err(e) => {
+                log::warn!("lit shader failed ({e:?}): kit modules are drawn unshaded");
+                None
+            }
+        };
         let white = ctx.new_texture_from_rgba8(1, 1, &[255, 255, 255, 255]);
         let identity = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(&[IDENTITY]));
-        Some(Self { pipeline, white, identity })
+        Some(Self { pipeline, lit, white, identity, calls: Default::default(), triangles: Default::default() })
+    }
+
+    /// Switches to shading from the vertex normals, for the draws that
+    /// follow until [`Gpu::end`]. False (and nothing changes) when that
+    /// shader is not available.
+    pub fn lit(&self, mvp: Mat4, tint: Tint) -> bool {
+        let Some(p) = &self.lit else { return false };
+        ctx().apply_pipeline(p);
+        self.tint(mvp, tint);
+        true
+    }
+
+    /// Draw calls and triangles drawn from GPU buffers since the start.
+    pub fn drawn(&self) -> (u64, u64) {
+        (self.calls.get(), self.triangles.get())
     }
 
     pub fn upload(&self, vertices: &[Vertex], indices: &[u16], texture: Option<&Texture2D>) -> GpuMesh {
@@ -197,6 +269,8 @@ impl Gpu {
         let ctx = ctx();
         ctx.apply_bindings(&mq::Bindings { vertex_buffers: vec![mesh.vb, buf], index_buffer: mesh.ib, images: vec![mesh.tex] });
         ctx.draw(0, mesh.count, n as i32);
+        self.calls.set(self.calls.get() + 1);
+        self.triangles.set(self.triangles.get() + (mesh.count as u64 / 3) * n as u64);
     }
 
     pub fn end(&self) {

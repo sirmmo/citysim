@@ -18,3 +18,6 @@ __pycache__/
 # The Wavedash build (tools/wavedash.sh)
 /_wavedash/
 !crates/opencity-core/tests/fixtures/*.ocsave.json
+# Kit packs (tools/roman-pack.py): bought art, never committed (docs/ROMAN.md).
+/assets/kits/
+*.kit

@@ -22,6 +22,7 @@ mod graphs;
 mod holding;
 #[cfg(not(target_os = "android"))]
 mod holdingui;
+mod kitview;
 #[cfg(not(target_os = "android"))]
 mod network;
 mod news;
@@ -249,6 +250,58 @@ struct Args {
     /// Window size override, e.g. 1280x800.
     #[arg(long, value_parser = parse_size)]
     size: Option<(u32, u32)>,
+    /// In ancient towns, draw the homes and shops between the streets as
+    /// Roman blocks built from the Roman kit pack (docs/ROMAN.md). Without
+    /// the pack nothing changes. Default: `[graphics] roman_blocks` in the
+    /// settings.
+    #[arg(long)]
+    roman_blocks: bool,
+    /// The Roman kit pack (default: kits/roman.kit in the data folder,
+    /// then dist/kits/roman.kit beside it, where tools/roman-pack.py
+    /// writes it).
+    #[arg(long, value_name = "FILE", env = "CITYSIM_ROMAN_KIT")]
+    roman_kit: Option<PathBuf>,
+    /// Draw the Roman blocks with a plain box for every module of the
+    /// kit: needs no pack.
+    #[arg(long, conflicts_with = "roman_kit")]
+    roman_boxes: bool,
+    /// Lay out a small Roman town to look at the blocks: the ancient
+    /// skin, and Roman blocks if the pack is there (or --roman-boxes).
+    #[arg(long, conflicts_with_all = ["demo", "load", "geojson", "scenario", "pack", "region"])]
+    roman_demo: bool,
+}
+
+/// The Roman kit pack, if one is installed: the file named on the command
+/// line, or `kits/roman.kit` in the data folder, or `dist/kits/roman.kit`
+/// beside it (a source checkout, where `tools/roman-pack.py` writes it).
+/// With `boxes`, a stand-in that draws every module as a plain box.
+fn load_roman_kit(data_dir: &Path, explicit: Option<&Path>, boxes: bool) -> Option<opencity_kit::pack::Kit> {
+    use opencity_kit::pack::Kit;
+    if boxes {
+        return Some(Kit::placeholder());
+    }
+    let places = match explicit {
+        Some(p) => vec![p.to_owned()],
+        None => vec![data_dir.join("kits").join("roman.kit"), data_dir.join("..").join("dist").join("kits").join("roman.kit")],
+    };
+    for path in &places {
+        let Ok(bytes) = opencity_assets::read_bytes(path) else { continue };
+        match Kit::from_bytes(&bytes) {
+            Ok(kit) => {
+                let problems = kit.problems();
+                log::info!("Roman kit: {} ({}, {} modules)", path.display(), kit.manifest.kit, kit.manifest.modules.len());
+                if !problems.is_empty() {
+                    log::warn!("the Roman kit pack differs from what the block generator expects in {} places, such as: {}", problems.len(), problems[0]);
+                }
+                return Some(kit);
+            }
+            Err(e) => log::warn!("{}: {e}", path.display()),
+        }
+    }
+    if let Some(p) = explicit {
+        log::warn!("no Roman kit pack at {}", p.display());
+    }
+    None
 }
 
 fn parse_road_detail(s: &str) -> Result<RoadDetail, String> {
@@ -645,6 +698,13 @@ struct Game {
     holding: Option<HoldingSession>,
     /// Draw the city only, no interface (`--no-ui`, screenshots).
     no_ui: bool,
+    /// Roman blocks are wanted (`--roman-blocks`, View > Roman blocks).
+    /// They are drawn when a kit is installed and the town is ancient.
+    roman_on: bool,
+    /// A Roman kit is installed.
+    roman_installed: bool,
+    /// The Roman kit, while the renderer is not drawing with it.
+    roman_kit: Option<opencity_kit::pack::Kit>,
 }
 
 /// A city run for OpenTactics: the link it came from, and the last report.
@@ -1194,6 +1254,22 @@ impl Game {
             }
         }
         self.skin = skin;
+        self.sync_roman();
+    }
+
+    /// Hands the Roman kit to the renderer or takes it back: blocks are
+    /// drawn when they are wanted, a kit is installed and the town is
+    /// dressed as an ancient one.
+    fn sync_roman(&mut self) {
+        let ancient = self.skin.as_ref().is_some_and(|s| s.era == "Antiquity");
+        let want = self.roman_on && ancient;
+        if want && !self.renderer.has_kit() {
+            if let Some(kit) = self.roman_kit.take() {
+                self.renderer.set_kit(Some(kit));
+            }
+        } else if !want && self.renderer.has_kit() {
+            self.roman_kit = self.renderer.set_kit(None);
+        }
     }
 
     fn handle_action(&mut self, a: Action) -> bool {
@@ -1490,6 +1566,10 @@ impl Game {
                 self.renderer.set_road_detail(detail);
                 remember_road_detail(detail);
             }
+            Command::SetRomanBlocks(on) => {
+                self.roman_on = on;
+                self.sync_roman();
+            }
             Command::AddSensor(tile) => {
                 if let Some(gb) = self.city.glassbox.as_mut() {
                     match gb.add_sensor(None, tile) {
@@ -1752,6 +1832,7 @@ impl Game {
                 region: self.region.as_ref(),
                 holding,
                 road_detail: self.renderer.road_detail(),
+                roman_blocks: self.roman_installed.then_some(self.roman_on),
             };
             let mut commands = Vec::new();
             egui_macroquad::ui(|ctx| {
@@ -2116,7 +2197,7 @@ async fn main() -> Result<()> {
     let mut city = match (&s.args.load, &s.args.geojson) {
         (Some(p), _) => load_city(p, &catalog)?,
         (None, Some(g)) => import_geojson(g, s.args.date.as_deref(), s.args.rules.as_deref(), s.args.units_per_tile, s.args.world.as_deref(), &catalog)?,
-        (None, None) => new_city(&s.settings, s.args.seed.unwrap_or(s.settings.map.seed), &catalog, s.args.demo)?,
+        (None, None) => new_city(&s.settings, s.args.seed.unwrap_or(s.settings.map.seed), &catalog, s.args.demo || s.args.roman_demo)?,
     };
     let rulesets = opencity_assets::rules::load_all(&data_dir);
     if let Some(id) = &s.args.game_rules {
@@ -2136,6 +2217,9 @@ async fn main() -> Result<()> {
     attach_saved_rules(&mut city, &rulesets);
     if s.args.demo {
         scenario::demo_town(&mut city);
+    }
+    if s.args.roman_demo {
+        scenario::roman_demo(&mut city);
     }
     let target = city.date.year + s.args.simulate_years;
     while city.date.year < target {
@@ -2167,6 +2251,7 @@ async fn main() -> Result<()> {
     let ui = Ui::new(&mut renderer);
     log::info!("city {}: {}×{} tiles", city.meta.name.as_deref().unwrap_or("(unnamed)"), city.width(), city.length());
     let skins = Skin::load_all(&data_dir);
+    let roman_kit = load_roman_kit(&data_dir, s.args.roman_kit.as_deref(), s.args.roman_boxes);
     let mut game = Game {
         camera: OrbitCamera::new(city.width(), city.length()),
         city,
@@ -2176,7 +2261,13 @@ async fn main() -> Result<()> {
         skin: None,
         rulesets,
         overlay: None,
-        skin_choice: s.args.skin.as_ref().map(|id| if id == "none" { None } else { Some(id.clone()) }),
+        // The Roman demo is an ancient town, unless told otherwise.
+        skin_choice: s
+            .args
+            .skin
+            .as_ref()
+            .map(|id| if id == "none" { None } else { Some(id.clone()) })
+            .or_else(|| s.args.roman_demo.then(|| Some("antiquity".to_string()))),
         renderer,
         ui,
         audio,
@@ -2207,6 +2298,9 @@ async fn main() -> Result<()> {
         bake: if s.args.no_auto_bake || s.args.screenshot.is_some() || s.args.bench_frames.is_some() { None } else { bake::start(&data_dir, s.args.bake_0ad) },
         holding: None,
         no_ui: false,
+        roman_on: s.args.roman_blocks || s.args.roman_boxes || s.args.roman_demo || s.settings.graphics.roman_blocks,
+        roman_installed: roman_kit.is_some(),
+        roman_kit,
     };
     game.apply_skin();
     game.crossings = game.city.crossings();
@@ -2401,6 +2495,15 @@ async fn main() -> Result<()> {
         game.camera.distance *= 0.75;
         game.camera.pitch = 38f32.to_radians();
     }
+    if s.args.roman_demo {
+        // Look at the whole town from the south-east.
+        if let Some((centre, size)) = kitview::town_bounds(&game.city) {
+            game.camera.target = macroquad::prelude::vec3(centre.x, game.camera.target.y, centre.y);
+            game.camera.distance = size.max_element() * 1.25;
+            game.camera.yaw = 35f32.to_radians();
+            game.camera.pitch = 36f32.to_radians();
+        }
+    }
     if let Some(spec) = &s.args.look_at {
         let v: Vec<f32> = spec.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if let [x, y, rest @ ..] = v.as_slice() {
@@ -2438,6 +2541,20 @@ async fn main() -> Result<()> {
                         p[0] * 1000.0 / total,
                         p[1] * 1000.0 / total,
                         p[2] * 1000.0 / total
+                    );
+                }
+                let total = (n + 10) as f64;
+                if let Some((calls, triangles)) = game.renderer.gpu_drawn() {
+                    println!(
+                        "bench scene: {:.0} draw calls, {:.0} triangles a frame (terrain, roads and buildings)",
+                        calls as f64 / total,
+                        triangles as f64 / total
+                    );
+                }
+                if let Some(r) = game.renderer.kit_report() {
+                    println!(
+                        "bench roman blocks: {} blocks, {} houses ({} shops), {} modules placed; {} drawn in {} draw calls, {} triangles; blocks by level of detail {:?}",
+                        r.blocks, r.lots, r.shops, r.pieces, r.drawn, r.draw_calls, r.triangles, r.levels
                     );
                 }
                 break;

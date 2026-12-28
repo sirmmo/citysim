@@ -253,25 +253,31 @@ pub const fn far_hidden(class: Class) -> bool {
     matches!(class, Class::Prop | Class::Opening | Class::Interior | Class::Trim | Class::Base)
 }
 
-/// The level of detail of a module seen from `distance` tiles away:
-/// `None` when it is not drawn at all. Close up everything is drawn in
-/// full; further out the kit's coarser meshes take over and the small
-/// things go: first street furniture, then windows, mouldings and what
-/// is under the walls.
-pub fn lod_for(class: Class, lods: usize, distance: f32) -> Option<usize> {
-    let level = if distance < 18.0 {
-        0
-    } else if distance < 36.0 {
-        1
-    } else if distance < 70.0 {
-        2
-    } else {
-        3
-    };
+/// Distances, in tiles, at which a block steps down a level of detail.
+pub const LEVEL_DISTANCES: [f32; 3] = [12.0, 30.0, 70.0];
+
+/// The level of detail of a block `distance` tiles from the eye: 0 close
+/// up, 3 far away. A block that is already at `current` keeps it until it
+/// is a tenth past the distance where it would change, so it does not
+/// flicker between two levels.
+pub fn level_at(distance: f32, current: Option<u8>) -> u8 {
+    let plain = |d: f32| LEVEL_DISTANCES.iter().filter(|t| d >= **t).count() as u8;
+    match current {
+        Some(c) if plain(distance * 1.1) >= c && plain(distance / 1.1) <= c => c,
+        _ => plain(distance),
+    }
+}
+
+/// The mesh a module is drawn with at a level of detail: `None` when it
+/// is not drawn at all. Close up everything is drawn in full; further out
+/// the kit's coarser meshes take over (`lods` is how many a module has)
+/// and the small things go: first street furniture, then windows,
+/// mouldings and what is under the walls.
+pub fn lod_for(class: Class, lods: usize, level: u8) -> Option<usize> {
     if (level >= 2 && class == Class::Prop) || (level >= 3 && far_hidden(class)) {
         return None;
     }
-    Some(level.min(lods))
+    Some((level as usize).min(lods))
 }
 
 /// A facade line: its left end as seen from the street and the way it faces.
@@ -746,7 +752,7 @@ fn street_props(b: &mut Builder, f: &Frame, lot: &Lot) {
             // The door was placed first: find it again by its surround.
             let surround = modules::id("I_2mDoorWallB");
             let lot_id = b.lot;
-            let door = b.pieces.iter().rev().find(|p| p.lot == lot_id && p.module == surround).map(|p| *p);
+            let door = b.pieces.iter().rev().find(|p| p.lot == lot_id && p.module == surround).copied();
             let bays = (lot.width / 6.0).round() as usize;
             for bay in 0..bays {
                 let a = bay as f32 * 6.0;
@@ -969,7 +975,7 @@ mod tests {
             }
             // No two pieces are the same module in the same place.
             for (i, a) in plan.pieces.iter().enumerate() {
-                assert!(!plan.pieces[i + 1..].iter().any(|b| b.module == a.module && b.pos == a.pos && b.quarter == a.quarter), "{s:?}: twice {:?}", a);
+                assert!(!plan.pieces[i + 1..].iter().any(|b| b.module == a.module && b.pos == a.pos && b.quarter == a.quarter), "{s:?}: twice {a:?}");
             }
         }
     }
@@ -1002,7 +1008,7 @@ mod tests {
             let props: Vec<&Piece> = plan.pieces.iter().filter(|p| p.class() == Class::Prop).collect();
             for (i, a) in props.iter().enumerate() {
                 for b in &props[i + 1..] {
-                    assert!(!overlap(a.bounds(), b.bounds(), 0.01), "{s:?}: {:?} and {:?}", a, b);
+                    assert!(!overlap(a.bounds(), b.bounds(), 0.01), "{s:?}: {a:?} and {b:?}");
                 }
                 // Not inside any house.
                 for lot in &plan.lots {
@@ -1067,14 +1073,17 @@ mod tests {
 
     #[test]
     fn detail_falls_with_distance() {
-        assert_eq!(lod_for(Class::Roof, 3, 5.0), Some(0));
-        assert_eq!(lod_for(Class::Roof, 3, 30.0), Some(1));
-        assert_eq!(lod_for(Class::Roof, 3, 100.0), Some(3));
-        assert_eq!(lod_for(Class::Wall, 0, 100.0), Some(0));
-        assert_eq!(lod_for(Class::Prop, 0, 20.0), Some(0));
-        assert_eq!(lod_for(Class::Prop, 0, 40.0), None);
-        assert_eq!(lod_for(Class::Opening, 2, 40.0), Some(2));
-        assert_eq!(lod_for(Class::Opening, 2, 80.0), None);
+        assert_eq!([5.0, 20.0, 50.0, 400.0].map(|d| level_at(d, None)), [0, 1, 2, 3]);
+        // A block keeps its level just past a threshold, either way.
+        assert_eq!((level_at(13.0, Some(0)), level_at(11.5, Some(1)), level_at(15.0, Some(0)), level_at(9.0, Some(1))), (0, 1, 1, 0));
+        assert_eq!(lod_for(Class::Roof, 3, 0), Some(0));
+        assert_eq!(lod_for(Class::Roof, 3, 1), Some(1));
+        assert_eq!(lod_for(Class::Roof, 3, 3), Some(3));
+        assert_eq!(lod_for(Class::Wall, 0, 3), Some(0));
+        assert_eq!(lod_for(Class::Prop, 0, 1), Some(0));
+        assert_eq!(lod_for(Class::Prop, 0, 2), None);
+        assert_eq!(lod_for(Class::Opening, 2, 2), Some(2));
+        assert_eq!(lod_for(Class::Opening, 2, 3), None);
         let plan = generate(&spec(4, 3, [true; 4], 3));
         let s = plan.stats();
         assert!(s.triangles_far * 10 < s.triangles, "{s:?}");

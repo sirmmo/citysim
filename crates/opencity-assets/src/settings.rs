@@ -71,6 +71,9 @@ impl RoadDetail {
 pub struct GraphicsSettings {
     /// Street detail: `full`, `simple` or `classic`.
     pub roads: RoadDetail,
+    /// Draw the homes and shops of ancient towns as Roman blocks, when
+    /// the Roman kit pack is installed (docs/ROMAN.md).
+    pub roman_blocks: bool,
 }
 
 impl Default for WindowSettings {
@@ -122,6 +125,9 @@ mod tests {
         assert_eq!(s.graphics.roads, RoadDetail::Full);
         let g: Settings = toml::from_str("[graphics]\nroads = \"simple\"\n").unwrap();
         assert_eq!(g.graphics.roads, RoadDetail::Simple);
+        assert!(!g.graphics.roman_blocks);
+        let r: Settings = toml::from_str("[graphics]\nroman_blocks = true\n").unwrap();
+        assert!(r.graphics.roman_blocks);
         let back: Settings = toml::from_str(&s.to_toml()).unwrap();
         assert_eq!(back, s);
     }

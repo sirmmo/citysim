@@ -21,7 +21,7 @@ const DROP_ON_ANDROID: &[&str] = &["env_logger", "egui-macroquad", "egui_plot", 
 const SHIM_RUST_VERSION: &str = "1.79";
 
 /// Crates the Android game needs, in dependency order.
-const CRATES: &[&str] = &["opencity-core", "opencity-mapgen", "opencity-assets", "opencity-geo", "opencity"];
+const CRATES: &[&str] = &["opencity-core", "opencity-mapgen", "opencity-assets", "opencity-geo", "opencity-kit", "opencity"];
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -131,6 +131,8 @@ fn android_shim(out: &Path) -> Result<()> {
     fs::write(out.join("Cargo.toml"), toml::to_string(&root_manifest)?)?;
 
     copy_dir(&root.join("assets"), &out.join("assets"))?;
+    // Kit packs hold bought art and stay on the machine that built them.
+    let _ = fs::remove_dir_all(out.join("assets").join("kits"));
     // Baked art skins (e.g. 0 A.D.) are large and locally installed; leave them
     // out of the APK unless CITYSIM_ANDROID_BAKED_ART=1.
     if std::env::var("CITYSIM_ANDROID_BAKED_ART").as_deref() != Ok("1") {
@@ -162,6 +164,9 @@ fn android_shim(out: &Path) -> Result<()> {
 fn skip_in_pack(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     rel.starts_with("third-party/")
+        // Kit packs hold bought art: never in the browser's download
+        // (docs/ROMAN.md).
+        || rel.starts_with("kits/")
         || rel.starts_with("zeroad/")
         || rel.starts_with("skins/antiquity-")
         || rel.starts_with("skins/antiquity/models/")

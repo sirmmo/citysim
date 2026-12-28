@@ -31,7 +31,7 @@ const ROAD_TEXTURE_MODEL: GraphicCode = GraphicCode(154);
 /// Vertices per static mesh chunk (u16 indices).
 const CHUNK_VERTICES: usize = 60_000;
 
-fn shade(normal: Vec3) -> f32 {
+pub(crate) fn shade(normal: Vec3) -> f32 {
     0.55 + 0.45 * normal.normalize_or_zero().dot(LIGHT.normalize()).max(0.0)
 }
 
@@ -169,6 +169,9 @@ pub struct Renderer {
     pub atmosphere: Atmosphere,
     /// Buildings grouped by model: GPU instance buffers, or CPU matrices.
     instances: Vec<(ModelKey, Option<macroquad::miniquad::BufferId>, Vec<Instance>)>,
+    /// Roman blocks drawn from a kit pack in place of the homes and shops
+    /// they cover (see `kitview`); none: every plot shows its own model.
+    kit: Option<crate::kitview::KitView>,
 }
 
 /// Makes a texture repeat (road surfaces run along the whole ribbon).
@@ -225,7 +228,36 @@ impl Renderer {
             roads_key: None,
             terrain_revision: 0,
             instances: Vec::new(),
+            kit: None,
         }
+    }
+
+    /// Draws the blocks of homes and shops with this kit (see `kitview`),
+    /// or, with none, goes back to a model per plot. Gives back the kit
+    /// that was in use.
+    pub fn set_kit(&mut self, kit: Option<opencity_kit::pack::Kit>) -> Option<opencity_kit::pack::Kit> {
+        let old = self.kit.take().map(|mut old| {
+            old.free(self.gpu.as_ref());
+            old.into_kit()
+        });
+        self.kit = kit.map(crate::kitview::KitView::new);
+        self.scene_key = None;
+        old
+    }
+
+    pub fn has_kit(&self) -> bool {
+        self.kit.is_some()
+    }
+
+    /// What the kit draws at the moment, if one is in use.
+    pub fn kit_report(&self) -> Option<crate::kitview::Report> {
+        self.kit.as_ref().map(crate::kitview::KitView::report)
+    }
+
+    /// Draw calls and triangles drawn from GPU buffers since the start
+    /// (terrain, roads, buildings; not vehicles or the interface).
+    pub fn gpu_drawn(&self) -> Option<(u64, u64)> {
+        self.gpu.as_ref().map(Gpu::drawn)
     }
 
     /// Switches skin: new model files and colour treatment; everything is rebuilt lazily.
@@ -238,6 +270,9 @@ impl Renderer {
             }
         }
         self.variants.clear();
+        if let Some(k) = &mut self.kit {
+            k.forget_models(self.gpu.as_ref());
+        }
         self.pier = None;
         self.road_art.clear();
         self.furniture.clear();
@@ -435,9 +470,16 @@ impl Renderer {
         self.scene_key = Some(key);
         let started = get_time();
         let t = &city.terrain;
+        if let Some(k) = &mut self.kit {
+            k.rebuild(city, MODEL_LIFT);
+        }
         let mut groups: HashMap<ModelKey, Vec<Instance>> = HashMap::new();
         for ((w, l), tile) in city.layer.tiles() {
             let TileKind::Main(s) = &tile.kind else { continue };
+            // Homes and shops of a block the kit draws.
+            if self.kit.as_ref().is_some_and(|k| k.covers(w, l)) {
+                continue;
+            }
             if s.code == StructureCode::Road && (self.road_detail != RoadDetail::Classic || !roads::uses_model(s.connections, s.road)) {
                 continue;
             }
@@ -1084,11 +1126,20 @@ impl Renderer {
                         }
                     }
                 }
+                if let Some(k) = &mut self.kit {
+                    k.prepare(Some(g), &self.look, camera);
+                    g.lit(mvp, crate::gpu::Tint { light: a.light, blend: Vec4::ZERO });
+                    k.draw(g);
+                }
                 g.end();
             }
             None => {
                 self.terrain.draw(None);
                 self.roads.draw(None);
+                if let Some(k) = &mut self.kit {
+                    k.prepare(None, &self.look, camera);
+                    k.draw_cpu();
+                }
                 let items: Vec<(ModelKey, Mat4)> =
                     self.instances.iter().flat_map(|(gc, _, list)| list.iter().map(move |i| (*gc, instance_matrix(i)))).collect();
                 for (gc, m) in items {

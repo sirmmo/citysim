@@ -12,6 +12,7 @@ volume = 0.6
 
 [graphics]
 roads = "full"       # full | simple (no street furniture, smaller textures) | classic (OpenCity's road pieces)
+roman_blocks = false # ancient towns: homes and shops as Roman blocks; needs the Roman kit pack (docs/ROMAN.md)
 
 # Map for new cities (menu > New, or start without --load/--geojson).
 [map]

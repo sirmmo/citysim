@@ -18,6 +18,7 @@ opencity-core.workspace = true
 opencity-mapgen.workspace = true
 opencity-assets.workspace = true
 opencity-geo.workspace = true
+opencity-kit.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 image.workspace = true

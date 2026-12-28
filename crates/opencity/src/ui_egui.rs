@@ -84,6 +84,8 @@ pub enum Command {
     SetDayNight(bool),
     /// How much detail streets are drawn with (kept between sessions).
     SetRoadDetail(opencity_assets::settings::RoadDetail),
+    /// Draw the homes and shops of ancient towns as Roman blocks.
+    SetRomanBlocks(bool),
     /// Leave a sensor at a tile (GlassBox rules).
     AddSensor((u32, u32)),
     /// Take a sensor away, by name.
@@ -175,6 +177,8 @@ pub struct View<'a> {
     pub holding: Option<crate::holdingui::HoldingView<'a>>,
     /// How much detail streets are drawn with.
     pub road_detail: opencity_assets::settings::RoadDetail,
+    /// Roman blocks are wanted; none: no Roman kit is installed.
+    pub roman_blocks: Option<bool>,
 }
 
 #[derive(Default)]
@@ -879,6 +883,18 @@ impl EguiUi {
                             }
                         }
                     });
+                    // Only with the Roman kit pack installed (docs/ROMAN.md).
+                    if let Some(mut on) = view.roman_blocks {
+                        if ui
+                            .checkbox(&mut on, "Roman blocks")
+                            .on_hover_text(
+                                "In ancient towns, draw the homes and shops between the streets as Roman blocks built from the Roman kit: shops on the street, houses round a courtyard",
+                            )
+                            .changed()
+                        {
+                            out.push(Command::SetRomanBlocks(on));
+                        }
+                    }
                     let mut elections = view.city.mayor.elections;
                     if ui
                         .checkbox(&mut elections, "Elections")
