@@ -405,6 +405,10 @@ The bake ([`crates/opencity-zeroad`](../crates/opencity-zeroad)) runs in four st
 Without the baked art, the plain antiquity skin still applies its colours,
 names and rules.
 
+In any antiquity skin, the homes and shops can also be drawn as **Roman
+blocks** put together from a modular kit, if its owner has built the kit
+pack: see [ROMAN.md](ROMAN.md).
+
 ## Assessment: what a full reskin needs
 
 **The bottleneck is 3D content, not code.** One complete era or world set

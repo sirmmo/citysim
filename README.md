@@ -24,6 +24,7 @@ from OpenFantasyMap and OpenHistoryMap / OpenHistoricalMap data.
 | `opencity-mapgen` | Terrain generator (diamond-square plus filters) and PNG heightmaps. |
 | `opencity-assets` | Model catalog, AC3D `.ac` parser, TOML settings. |
 | `opencity-geo` | GeoJSON / Overpass JSON import and GeoJSON export, rule-driven. |
+| `opencity-kit` | Blocks assembled from a modular kit: the Roman block generator, and the reader of the optional kit pack ([docs/ROMAN.md](docs/ROMAN.md)). |
 | `opencity-cli` | Headless tool: create, simulate, render, import, export. |
 | `opencity` | The game: macroquad (OpenGL) renderer, original GUI artwork, sound. |
 
